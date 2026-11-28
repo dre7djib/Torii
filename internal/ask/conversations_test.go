@@ -56,8 +56,20 @@ func (cf *convFake) serve(w http.ResponseWriter, r *http.Request) {
 		reply(200, map[string]any{"_source": d})
 	case r.Method == "POST" && len(parts) == 3 && parts[0] == acl.ConversationsIndex && parts[1] == "_update":
 		cf.raw = append(cf.raw, string(b))
-		for k, v := range body["doc"].(map[string]any) {
-			cf.convs[parts[2]][k] = v
+		if doc, ok := body["doc"].(map[string]any); ok {
+			for k, v := range doc {
+				cf.convs[parts[2]][k] = v
+			}
+		}
+		if sc, ok := body["script"].(map[string]any); ok { // Append: add usage
+			for k, v := range sc["params"].(map[string]any) {
+				if k == "now" {
+					cf.convs[parts[2]]["updated_at"] = v
+					continue
+				}
+				old, _ := cf.convs[parts[2]][k].(float64)
+				cf.convs[parts[2]][k] = old + v.(float64)
+			}
 		}
 		reply(200, map[string]any{})
 	case r.Method == "POST" && len(parts) == 2 && parts[0] == acl.ConversationsIndex && parts[1] == "_search":

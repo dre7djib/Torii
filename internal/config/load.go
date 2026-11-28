@@ -193,6 +193,12 @@ func (c *Config) validate(secrets secretSet) error {
 		}
 	}
 
+	for name, caps := range map[string]BudgetCaps{"ask.budget.turn": c.Ask.Budget.Turn, "ask.budget.conversation": c.Ask.Budget.Conversation} {
+		if caps.ToolCalls < 0 || caps.Documents < 0 || caps.Tokens < 0 {
+			return fmt.Errorf("%s: values must not be negative", name)
+		}
+	}
+
 	if oidcActive || ldapActive || kerberosActive {
 		if _, ok := secrets.paths["session.secret"]; !ok || c.Session.Secret == "" {
 			return fmt.Errorf("session.secret must be ${env:NAME} or ${file:PATH}")

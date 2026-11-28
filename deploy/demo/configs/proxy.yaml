@@ -107,3 +107,14 @@ model:
   api_key: "${env:MODEL_API_KEY}"
   name: gpt-5.6-luna
   reasoning_effort: none
+
+ask:
+  budget:
+    turn:
+      tool_calls: 4
+      documents: 200
+      tokens: 8000
+    conversation:
+      tool_calls: 30
+      documents: 2000
+      tokens: 80000

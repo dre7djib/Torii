@@ -24,19 +24,20 @@ const ConversationsPath = "/_proxy/conversations"
 const maxReplay = 20
 
 // storedHistory loads question/answer pairs of one thread of this caller.
-func (h *Handler) storedHistory(ctx context.Context, id auth.Identity, convID string) ([]historyMsg, int, string) {
+func (h *Handler) storedHistory(ctx context.Context, id auth.Identity, convID string) ([]historyMsg, conv.Usage, int, string) {
 	if h.Store == nil {
-		return nil, http.StatusServiceUnavailable, "conversations not configured"
+		return nil, conv.Usage{}, http.StatusServiceUnavailable, "conversations not configured"
 	}
-	if _, err := h.Store.Get(ctx, id.Subject, convID); err != nil {
+	c, err := h.Store.Get(ctx, id.Subject, convID)
+	if err != nil {
 		if errors.Is(err, conv.ErrNotFound) {
-			return nil, http.StatusNotFound, "conversation not found"
+			return nil, conv.Usage{}, http.StatusNotFound, "conversation not found"
 		}
-		return nil, http.StatusBadGateway, "conversation lookup failed"
+		return nil, conv.Usage{}, http.StatusBadGateway, "conversation lookup failed"
 	}
 	msgs, err := h.Store.Messages(ctx, id.Subject, convID, maxHistory)
 	if err != nil {
-		return nil, http.StatusBadGateway, "conversation lookup failed"
+		return nil, conv.Usage{}, http.StatusBadGateway, "conversation lookup failed"
 	}
 	hist := make([]historyMsg, 0, len(msgs))
 	for _, m := range msgs {
@@ -44,13 +45,13 @@ func (h *Handler) storedHistory(ctx context.Context, id auth.Identity, convID st
 			hist = append(hist, historyMsg{Role: m.Role, Content: clip(m.Content, maxHistoryBytes)})
 		}
 	}
-	return hist, 0, ""
+	return hist, c.Usage, 0, ""
 }
 
 // persist appends the finished turn. It runs after the answer is sent, on its
 // own deadline (the client may already be gone), and only logs on failure
 // without the content. Result rows are never stored.
-func (h *Handler) persist(id auth.Identity, req request, resp response, lastDenial string, tokens int) {
+func (h *Handler) persist(id auth.Identity, req request, resp response, lastDenial string, t tally) {
 	if h.Store == nil {
 		return
 	}
@@ -71,9 +72,10 @@ func (h *Handler) persist(id auth.Identity, req request, resp response, lastDeni
 		answer = resp.Error
 	}
 	err := h.Store.Append(ctx, id.Subject, req.ConversationID,
+		conv.Usage{Tools: t.tools, Docs: t.docs, Tokens: t.tokens},
 		conv.Message{Role: "user", Content: conv.Mask(req.Question)},
 		conv.Message{Role: "assistant", Content: conv.Mask(answer), Esql: queries, Indices: indices,
-			Hook: hook, Model: h.ModelName, Tokens: tokens},
+			Hook: hook, Model: h.ModelName, Tokens: t.tokens, Tools: t.tools, Docs: t.docs},
 	)
 	if err != nil {
 		log.Printf("conversations: store turn failed: %v", err)

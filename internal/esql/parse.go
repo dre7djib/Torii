@@ -3,6 +3,7 @@
 package esql
 
 import (
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -13,6 +14,11 @@ type Parsed struct {
 	Indices   []string // FROM + LOOKUP JOIN targets
 	Policies  []string // ENRICH policy names (not yet resolved to indices)
 	Uncertain bool
+
+	// Aggregates is true when a stage is STATS. Limit is the last LIMIT
+	// value, -1 when there is none or it is not a plain integer.
+	Aggregates bool
+	Limit      int
 }
 
 // Parse extracts index and ENRICH policy names from an ES|QL query.
@@ -28,7 +34,7 @@ func Parse(query string) Parsed {
 	if !ok {
 		return Parsed{Uncertain: true}
 	}
-	var out Parsed
+	out := Parsed{Limit: -1}
 	sawSource := false
 	for i, cmd := range cmds {
 		cmd = strings.TrimSpace(cmd)
@@ -74,6 +80,15 @@ func Parse(query string) Parsed {
 				return Parsed{Uncertain: true}
 			}
 			// KEEP, WHERE, LIMIT, STATS, EVAL, SORT, … — no index refs.
+			switch strings.ToUpper(kw) {
+			case "STATS":
+				out.Aggregates = true
+			case "LIMIT":
+				out.Limit = -1
+				if n, err := strconv.Atoi(strings.TrimSpace(rest)); err == nil && n >= 0 {
+					out.Limit = n
+				}
+			}
 		}
 	}
 	if !sawSource {
