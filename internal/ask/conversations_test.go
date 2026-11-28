@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"proxy/internal/acl"
+	"proxy/internal/audit"
 	"proxy/internal/auth"
 	"proxy/internal/conv"
 )
@@ -21,6 +22,7 @@ type convFake struct {
 	convs map[string]map[string]any
 	msgs  []map[string]any
 	raw   []string // every document body written, as sent
+	calls []string // every DELETE and delete_by_query: "METHOD path body"
 }
 
 func newConvFake(t *testing.T) (*convFake, *conv.Store) {
@@ -72,8 +74,24 @@ func (cf *convFake) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		reply(200, map[string]any{})
+	case r.Method == "DELETE" && len(parts) == 3 && parts[0] == acl.ConversationsIndex && parts[1] == "_doc":
+		cf.calls = append(cf.calls, "DELETE "+r.URL.Path)
+		delete(cf.convs, parts[2])
+		reply(200, map[string]any{})
+	case r.Method == "POST" && len(parts) == 2 && parts[0] == acl.ConversationsStream && parts[1] == "_delete_by_query":
+		cf.calls = append(cf.calls, "POST "+r.URL.Path+" "+string(b))
+		var f []any = body["query"].(map[string]any)["bool"].(map[string]any)["filter"].([]any)
+		id := f[0].(map[string]any)["term"].(map[string]any)["conversation_id"]
+		kept := cf.msgs[:0]
+		for _, m := range cf.msgs {
+			if m["conversation_id"] != id {
+				kept = append(kept, m)
+			}
+		}
+		cf.msgs = kept
+		reply(200, map[string]any{})
 	case r.Method == "POST" && len(parts) == 2 && parts[0] == acl.ConversationsIndex && parts[1] == "_search":
-		user := body["query"].(map[string]any)["term"].(map[string]any)["user"]
+		user := body["query"].(map[string]any)["bool"].(map[string]any)["filter"].([]any)[0].(map[string]any)["term"].(map[string]any)["user"]
 		var ids []string
 		for id, d := range cf.convs {
 			if d["user"] == user {
@@ -280,3 +298,36 @@ func TestConversationsNotConfigured(t *testing.T) {
 }
 
 func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+func TestDeleteConversation(t *testing.T) {
+	f := newFakes(t, toolCallMsg("1", "run_esql", map[string]string{"query": "FROM equipe-a-sample | LIMIT 1"}), answer("done"))
+	cf, store := newConvFake(t)
+	f.h.Store = store
+	var auditBuf strings.Builder
+	f.h.Audit = audit.New(&auditBuf, nil)
+	_, c := f.api("POST", ConversationsPath, `{"title":"t"}`, "alice")
+	id := c["id"].(string)
+	f.post(`{"question":"q","conversation_id":"` + id + `"}`)
+	auditBefore := auditBuf.String()
+	if !strings.Contains(auditBefore, "FROM equipe-a-sample") {
+		t.Fatalf("audit missing the query: %q", auditBefore)
+	}
+
+	// Bob on Alice's id: 404, no write at all.
+	if code, _ := f.api("DELETE", ConversationsPath+"/"+id, "", "bob"); code != 404 || len(cf.calls) != 0 {
+		t.Fatalf("bob: %d calls %v", code, cf.calls)
+	}
+	if code, _ := f.api("DELETE", ConversationsPath+"/"+id, "", "alice"); code != 200 {
+		t.Fatalf("alice: %d", code)
+	}
+	if len(cf.calls) != 2 || !strings.HasPrefix(cf.calls[0], "DELETE /"+acl.ConversationsIndex+"/_doc/"+id) ||
+		!strings.Contains(cf.calls[1], `"conversation_id":"`+id+`"`) || !strings.Contains(cf.calls[1], `"user":"alice"`) {
+		t.Fatalf("calls %v", cf.calls)
+	}
+	if _, l := f.api("GET", ConversationsPath, "", "alice"); len(l["conversations"].([]any)) != 0 {
+		t.Fatalf("thread still listed: %v", l)
+	}
+	if auditBuf.String() != auditBefore {
+		t.Fatalf("delete touched the audit: %q", auditBuf.String())
+	}
+}

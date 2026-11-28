@@ -139,6 +139,12 @@ func (h *Handler) ServeConversations(w http.ResponseWriter, r *http.Request, id 
 		writeAny(w, http.StatusOK, map[string]any{"conversations": list})
 	case rest != "" && !strings.Contains(rest, "/") && r.Method == http.MethodGet:
 		h.getConversation(ctx, w, id, rest, acl.DecideContext{RemoteAddr: r.RemoteAddr, Method: r.Method, Time: time.Now()})
+	case rest != "" && !strings.Contains(rest, "/") && r.Method == http.MethodDelete:
+		if err := h.Store.Delete(ctx, id.Subject, rest); err != nil {
+			storeError(w, err)
+			return
+		}
+		writeAny(w, http.StatusOK, map[string]string{"id": rest})
 	case rest != "" && !strings.Contains(rest, "/") && r.Method == http.MethodPatch:
 		var body struct {
 			Title string `json:"title"`

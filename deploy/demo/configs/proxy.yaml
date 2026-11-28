@@ -109,6 +109,7 @@ model:
   reasoning_effort: none
 
 ask:
+  retention_days: 90
   budget:
     turn:
       tool_calls: 4
