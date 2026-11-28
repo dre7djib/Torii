@@ -106,6 +106,18 @@ func newConvStore(cfg *config.Config) *conv.Store {
 	return &conv.Store{URL: cfg.Elasticsearch.URL, User: cfg.Elasticsearch.RunAsUser, Password: cfg.Elasticsearch.RunAsPassword}
 }
 
+// newBudget copies ask.budget; nil when every counter is 0 (no budget).
+func newBudget(cfg *config.Config) *ask.Budget {
+	b := cfg.Ask.Budget
+	if b == (config.Budget{}) {
+		return nil
+	}
+	caps := func(c config.BudgetCaps) ask.Caps {
+		return ask.Caps{ToolCalls: c.ToolCalls, Documents: c.Documents, Tokens: c.Tokens}
+	}
+	return &ask.Budget{Turn: caps(b.Turn), Conversation: caps(b.Conversation)}
+}
+
 // ensureConversations retries briefly: Elasticsearch may still be starting.
 func ensureConversations(cs *conv.Store) error {
 	var err error
@@ -502,8 +514,9 @@ func buildMux(cfg *config.Config, policy func() *acl.Policy) (http.Handler, erro
 			Target: target, Policy: policy, Resolver: resolver, Enrich: enrich,
 			RunAsUser: cfg.Elasticsearch.RunAsUser, RunAsPassword: cfg.Elasticsearch.RunAsPassword,
 			ModelURL: cfg.Model.URL, ModelKey: cfg.Model.APIKey, ModelName: cfg.Model.Name, ModelReasoningEffort: cfg.Model.ReasoningEffort,
-			Audit: accessLog,
-			Store: newConvStore(cfg),
+			Audit:  accessLog,
+			Store:  newConvStore(cfg),
+			Budget: newBudget(cfg),
 		},
 		IdentityTokens: idIssuer,
 		Target:         target,

@@ -61,3 +61,18 @@ func TestParseROWNoIndices(t *testing.T) {
 		t.Fatalf("got %+v", p)
 	}
 }
+
+func TestParseAggregatesAndLimit(t *testing.T) {
+	for q, want := range map[string][2]any{
+		`FROM t`:                           {false, -1},
+		`FROM t | LIMIT 10`:                {false, 10},
+		`FROM t | LIMIT 5 | LIMIT 7`:       {false, 7},
+		`FROM t | LIMIT x`:                 {false, -1},
+		`FROM t | STATS c = COUNT(*) BY h`: {true, -1},
+	} {
+		p := Parse(q)
+		if p.Uncertain || p.Aggregates != want[0] || p.Limit != want[1] {
+			t.Errorf("%q: got %+v", q, p)
+		}
+	}
+}

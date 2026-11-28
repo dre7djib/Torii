@@ -22,6 +22,7 @@ type Config struct {
 	Kerberos      Kerberos      `yaml:"kerberos" json:"kerberos"`
 	IdentityToken IdentityToken `yaml:"identity_token" json:"identity_token"`
 	Model         Model         `yaml:"model" json:"model"`
+	Ask           Ask           `yaml:"ask" json:"ask"`
 
 	secrets secretSet
 }
@@ -181,6 +182,25 @@ type Model struct {
 	Name   string `yaml:"name" json:"name"`
 	// ReasoningEffort is sent as-is when set (OpenAI reasoning models need "none" for tools).
 	ReasoningEffort string `yaml:"reasoning_effort" json:"reasoning_effort"`
+}
+
+// Ask holds the optional assistant settings. Absent budget: no plafond.
+type Ask struct {
+	Budget Budget `yaml:"budget" json:"budget"`
+}
+
+// Budget caps what the assistant may spend per question (turn) and per
+// conversation. Zero means "not capped"; negative is refused at load.
+type Budget struct {
+	Turn         BudgetCaps `yaml:"turn" json:"turn"`
+	Conversation BudgetCaps `yaml:"conversation" json:"conversation"`
+}
+
+// BudgetCaps are the three counters of one budget layer.
+type BudgetCaps struct {
+	ToolCalls int `yaml:"tool_calls" json:"tool_calls"`
+	Documents int `yaml:"documents" json:"documents"`
+	Tokens    int `yaml:"tokens" json:"tokens"`
 }
 
 // Session configures the HMAC-signed login session shared by OIDC and

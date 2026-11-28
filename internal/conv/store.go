@@ -33,11 +33,19 @@ type Store struct {
 	Client   *http.Client
 }
 
-// Conversation is one thread; UpdatedAt is RFC 3339.
+// Usage is what a conversation has spent so far (J2-13 budget).
+type Usage struct {
+	Tools  int `json:"tools"`
+	Docs   int `json:"docs"`
+	Tokens int `json:"tokens"`
+}
+
+// Conversation is one thread; UpdatedAt is RFC 3339. Usage is filled by Get only.
 type Conversation struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`
 	UpdatedAt string `json:"updated_at"`
+	Usage     Usage  `json:"-"`
 }
 
 // Message is one stored turn half. Esql lists the queries a turn ran.
@@ -52,6 +60,8 @@ type Message struct {
 	Hook           string   `json:"hook,omitempty"`
 	Model          string   `json:"model,omitempty"`
 	Tokens         int      `json:"tokens,omitempty"`
+	Tools          int      `json:"tools,omitempty"`
+	Docs           int      `json:"docs,omitempty"`
 }
 
 func (s *Store) client() *http.Client {
@@ -123,6 +133,8 @@ func (s *Store) Ensure(ctx context.Context) error {
 		"hook":            map[string]string{"type": "text"},
 		"model":           map[string]string{"type": "keyword"},
 		"tokens":          map[string]string{"type": "integer"},
+		"tools":           map[string]string{"type": "integer"},
+		"docs":            map[string]string{"type": "integer"},
 	}}
 	if err := s.must(ctx, http.MethodPut, "/_index_template/"+acl.ConversationsStream, map[string]any{
 		"index_patterns": []string{acl.ConversationsStream},
@@ -165,6 +177,7 @@ type convDoc struct {
 	User      string `json:"user"`
 	Title     string `json:"title"`
 	UpdatedAt string `json:"updated_at"`
+	Usage
 }
 
 // Get returns the conversation if user owns it, else ErrNotFound.
@@ -191,7 +204,7 @@ func (s *Store) Get(ctx context.Context, user, id string) (Conversation, error) 
 	if r.Source.User != user {
 		return Conversation{}, ErrNotFound
 	}
-	return Conversation{ID: id, Title: r.Source.Title, UpdatedAt: r.Source.UpdatedAt}, nil
+	return Conversation{ID: id, Title: r.Source.Title, UpdatedAt: r.Source.UpdatedAt, Usage: r.Source.Usage}, nil
 }
 
 // List returns user's conversations, most recent first.
@@ -267,8 +280,9 @@ func (s *Store) Messages(ctx context.Context, user, id string, limit int) ([]Mes
 	return out, nil
 }
 
-// Append writes messages (already masked by the caller via Mask) and bumps updated_at.
-func (s *Store) Append(ctx context.Context, user, id string, msgs ...Message) error {
+// Append writes messages (already masked by the caller via Mask), bumps
+// updated_at and adds u to the conversation's running usage.
+func (s *Store) Append(ctx context.Context, user, id string, u Usage, msgs ...Message) error {
 	for i, m := range msgs {
 		m.ConversationID, m.User = id, user
 		// +i keeps user message before assistant message on equal clocks.
@@ -278,5 +292,13 @@ func (s *Store) Append(ctx context.Context, user, id string, msgs ...Message) er
 		}
 	}
 	return s.must(ctx, http.MethodPost, "/"+acl.ConversationsIndex+"/_update/"+url.PathEscape(id)+"?refresh=true",
-		map[string]any{"doc": map[string]string{"updated_at": now()}})
+		map[string]any{"script": map[string]any{
+			// A script, not a read-modify-write: a concurrent turn must not lose its add.
+			"lang": "painless",
+			"source": "ctx._source.updated_at = params.now;" +
+				"ctx._source.tools = (ctx._source.tools == null ? 0 : ctx._source.tools) + params.tools;" +
+				"ctx._source.docs = (ctx._source.docs == null ? 0 : ctx._source.docs) + params.docs;" +
+				"ctx._source.tokens = (ctx._source.tokens == null ? 0 : ctx._source.tokens) + params.tokens;",
+			"params": map[string]any{"now": now(), "tools": u.Tools, "docs": u.Docs, "tokens": u.Tokens},
+		}})
 }

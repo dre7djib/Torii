@@ -191,3 +191,10 @@ session:
 #   api_key: "${env:MODEL_API_KEY}"
 #   name: gpt-4o-mini
 #   reasoning_effort: none   # optional; OpenAI reasoning models need "none" to use tools
+
+# Optional budget per question (turn) and per conversation for the assistant.
+# 0 = that counter is not capped. Absent: no budget.
+# ask:
+#   budget:
+#     turn:         {tool_calls: 4,  documents: 200,  tokens: 8000}
+#     conversation: {tool_calls: 30, documents: 2000, tokens: 80000}
