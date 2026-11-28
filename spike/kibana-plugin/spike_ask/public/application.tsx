@@ -117,9 +117,13 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
     return c.id;
   };
 
-  // shortcut: delete only hides the thread until reload; durable deletion is J2-15.
-  const remove = (id: string) => {
+  const remove = async (id: string) => {
     if (asking && id === activeId) abortRef.current?.abort();
+    try {
+      await http.delete(`/api/spike_ask/conversations/${encodeURIComponent(id)}`);
+    } catch {
+      return; // not deleted server-side: keep the thread on screen
+    }
     const rest = threads.filter((t) => t.id !== id);
     dispatch({ type: 'delete', id });
     if (id === activeId) setActiveId(rest[0]?.id ?? '');

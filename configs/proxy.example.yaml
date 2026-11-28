@@ -195,6 +195,7 @@ session:
 # Optional budget per question (turn) and per conversation for the assistant.
 # 0 = that counter is not capped. Absent: no budget.
 # ask:
+#   retention_days: 90   # messages and idle threads expire after this many days (default 90, min 1)
 #   budget:
 #     turn:         {tool_calls: 4,  documents: 200,  tokens: 8000}
 #     conversation: {tool_calls: 30, documents: 2000, tokens: 80000}

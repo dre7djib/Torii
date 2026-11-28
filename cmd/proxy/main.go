@@ -103,7 +103,11 @@ func newConvStore(cfg *config.Config) *conv.Store {
 	if cfg.Model.URL == "" {
 		return nil
 	}
-	return &conv.Store{URL: cfg.Elasticsearch.URL, User: cfg.Elasticsearch.RunAsUser, Password: cfg.Elasticsearch.RunAsPassword}
+	cs := &conv.Store{URL: cfg.Elasticsearch.URL, User: cfg.Elasticsearch.RunAsUser, Password: cfg.Elasticsearch.RunAsPassword}
+	if d := cfg.Ask.RetentionDays; d != nil {
+		cs.RetentionDays = *d
+	}
+	return cs
 }
 
 // newBudget copies ask.budget; nil when every counter is 0 (no budget).

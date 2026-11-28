@@ -7,7 +7,7 @@ export function registerConversationsRoutes(router: IRouter, deps: { logger: Log
   const call = async (
     context: Parameters<Parameters<IRouter['get']>[1]>[0],
     response: Parameters<Parameters<IRouter['get']>[1]>[2],
-    method: 'GET' | 'POST' | 'PATCH',
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
     body?: Record<string, unknown>
   ) => {
@@ -45,6 +45,11 @@ export function registerConversationsRoutes(router: IRouter, deps: { logger: Log
     { path: '/api/spike_ask/conversations/{id}', validate: { params: idParams } },
     (context, request, response) =>
       call(context, response, 'GET', `/_proxy/conversations/${encodeURIComponent(request.params.id)}`)
+  );
+  router.delete(
+    { path: '/api/spike_ask/conversations/{id}', validate: { params: idParams } },
+    (context, request, response) =>
+      call(context, response, 'DELETE', `/_proxy/conversations/${encodeURIComponent(request.params.id)}`)
   );
   router.patch(
     { path: '/api/spike_ask/conversations/{id}', validate: { params: idParams, body: title } },

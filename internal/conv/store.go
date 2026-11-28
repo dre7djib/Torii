@@ -31,6 +31,19 @@ type Store struct {
 	User     string
 	Password string
 	Client   *http.Client
+
+	// RetentionDays is how long messages and idle threads live (J2-15). 0: 90.
+	RetentionDays int
+}
+
+// DefaultRetentionDays applies when Store.RetentionDays is 0.
+const DefaultRetentionDays = 90
+
+func (s *Store) retention() int {
+	if s.RetentionDays > 0 {
+		return s.RetentionDays
+	}
+	return DefaultRetentionDays
 }
 
 // Usage is what a conversation has spent so far (J2-13 budget).
@@ -122,6 +135,15 @@ func clip(s string, n int) string {
 // Ensure creates the template, the hidden index and the data stream.
 // It is idempotent; the proxy must not listen if it fails.
 func (s *Store) Ensure(ctx context.Context) error {
+	// Rollover is required by ILM on a data stream; delete follows the retention.
+	if err := s.must(ctx, http.MethodPut, "/_ilm/policy/"+acl.ConversationsIndex, map[string]any{
+		"policy": map[string]any{"phases": map[string]any{
+			"hot":    map[string]any{"actions": map[string]any{"rollover": map[string]any{"max_age": "1d"}}},
+			"delete": map[string]any{"min_age": fmt.Sprintf("%dd", s.retention()), "actions": map[string]any{"delete": map[string]any{}}},
+		}},
+	}); err != nil {
+		return err
+	}
 	msgMappings := map[string]any{"dynamic": false, "properties": map[string]any{
 		"@timestamp":      map[string]string{"type": "date"},
 		"conversation_id": map[string]string{"type": "keyword"},
@@ -140,21 +162,62 @@ func (s *Store) Ensure(ctx context.Context) error {
 		"index_patterns": []string{acl.ConversationsStream},
 		"data_stream":    map[string]any{"hidden": true},
 		"priority":       500,
-		"template":       map[string]any{"mappings": msgMappings},
+		"template": map[string]any{
+			"mappings": msgMappings,
+			"settings": map[string]any{"index.lifecycle.name": acl.ConversationsIndex},
+		},
 	}); err != nil {
 		return err
 	}
 	if err := s.must(ctx, http.MethodPut, "/_data_stream/"+acl.ConversationsStream, nil, http.StatusBadRequest); err != nil {
 		return err
 	}
-	return s.must(ctx, http.MethodPut, "/"+acl.ConversationsIndex, map[string]any{
+	// The template only covers future backing indices; cover the existing ones too.
+	if err := s.must(ctx, http.MethodPut, "/"+acl.ConversationsStream+"/_settings", map[string]any{
+		"index.lifecycle.name": acl.ConversationsIndex,
+	}); err != nil {
+		return err
+	}
+	if err := s.must(ctx, http.MethodPut, "/"+acl.ConversationsIndex, map[string]any{
 		"settings": map[string]any{"index.hidden": true, "number_of_replicas": 0},
 		"mappings": map[string]any{"dynamic": false, "properties": map[string]any{
 			"user":       map[string]string{"type": "keyword"},
 			"title":      map[string]string{"type": "text"},
 			"updated_at": map[string]string{"type": "date"},
 		}},
-	}, http.StatusBadRequest) // 400: resource_already_exists_exception
+	}, http.StatusBadRequest); err != nil { // 400: resource_already_exists_exception
+		return err
+	}
+	// The thread index is single and live, so ILM cannot expire it: sweep idle threads.
+	return s.must(ctx, http.MethodPost, "/"+acl.ConversationsIndex+"/_delete_by_query?refresh=true&conflicts=proceed", map[string]any{
+		"query": s.staleFilter(),
+	})
+}
+
+// staleFilterNot keeps threads touched within the retention window.
+func (s *Store) staleFilterNot() map[string]any {
+	return map[string]any{"range": map[string]any{"updated_at": map[string]string{"gte": fmt.Sprintf("now-%dd", s.retention())}}}
+}
+
+func (s *Store) staleFilter() map[string]any {
+	return map[string]any{"range": map[string]any{"updated_at": map[string]string{"lt": fmt.Sprintf("now-%dd", s.retention())}}}
+}
+
+// Delete removes user's thread and its messages. Another user's id is ErrNotFound
+// and nothing is written. The access log, not this store, keeps the query audit.
+func (s *Store) Delete(ctx context.Context, user, id string) error {
+	if _, err := s.Get(ctx, user, id); err != nil {
+		return err
+	}
+	if err := s.must(ctx, http.MethodDelete, "/"+acl.ConversationsIndex+"/_doc/"+url.PathEscape(id)+"?refresh=true", nil, http.StatusNotFound); err != nil {
+		return err
+	}
+	return s.must(ctx, http.MethodPost, "/"+acl.ConversationsStream+"/_delete_by_query?refresh=true&conflicts=proceed", map[string]any{
+		"query": map[string]any{"bool": map[string]any{"filter": []any{
+			map[string]any{"term": map[string]string{"conversation_id": id}},
+			map[string]any{"term": map[string]string{"user": user}},
+		}}},
+	})
 }
 
 func newID() string {
@@ -210,9 +273,12 @@ func (s *Store) Get(ctx context.Context, user, id string) (Conversation, error) 
 // List returns user's conversations, most recent first.
 func (s *Store) List(ctx context.Context, user string) ([]Conversation, error) {
 	code, b, err := s.do(ctx, http.MethodPost, "/"+acl.ConversationsIndex+"/_search", map[string]any{
-		"size":  100,
-		"query": map[string]any{"term": map[string]string{"user": user}},
-		"sort":  []map[string]string{{"updated_at": "desc"}},
+		"size": 100,
+		"query": map[string]any{"bool": map[string]any{"filter": []any{
+			map[string]any{"term": map[string]string{"user": user}},
+			s.staleFilterNot(),
+		}}},
+		"sort": []map[string]string{{"updated_at": "desc"}},
 	})
 	if err != nil {
 		return nil, err

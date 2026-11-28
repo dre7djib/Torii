@@ -33,7 +33,7 @@ echo "OK"
 echo "Role proxy_conversations (hidden conversation storage only)..."
 curl -sf -X PUT "${AUTH[@]}" -H "Content-Type: application/json" \
   "${ES_URL}/_security/role/proxy_conversations" \
-  -d '{"cluster": ["manage_index_templates"], "indices": [{"names": ["proxy-conversations", "proxy-conversations-messages"], "privileges": ["create_index", "write", "read", "manage", "view_index_metadata"]}]}' >/dev/null
+  -d '{"cluster": ["manage_index_templates", "manage_ilm"], "indices": [{"names": ["proxy-conversations", "proxy-conversations-messages", ".ds-proxy-conversations-messages-*"], "privileges": ["create_index", "write", "read", "manage", "view_index_metadata"]}]}' >/dev/null
 echo "OK"
 
 echo "Service user proxy_service (relay run_as)..."

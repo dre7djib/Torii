@@ -187,6 +187,9 @@ type Model struct {
 // Ask holds the optional assistant settings. Absent budget: no plafond.
 type Ask struct {
 	Budget Budget `yaml:"budget" json:"budget"`
+	// RetentionDays is how long Ask messages and idle threads are kept.
+	// 0 (absent): 90. Below 1 once set is refused at load.
+	RetentionDays *int `yaml:"retention_days" json:"retention_days"`
 }
 
 // Budget caps what the assistant may spend per question (turn) and per

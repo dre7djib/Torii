@@ -193,6 +193,9 @@ func (c *Config) validate(secrets secretSet) error {
 		}
 	}
 
+	if d := c.Ask.RetentionDays; d != nil && *d < 1 {
+		return fmt.Errorf("ask.retention_days must be at least 1")
+	}
 	for name, caps := range map[string]BudgetCaps{"ask.budget.turn": c.Ask.Budget.Turn, "ask.budget.conversation": c.Ask.Budget.Conversation} {
 		if caps.ToolCalls < 0 || caps.Documents < 0 || caps.Tokens < 0 {
 			return fmt.Errorf("%s: values must not be negative", name)
