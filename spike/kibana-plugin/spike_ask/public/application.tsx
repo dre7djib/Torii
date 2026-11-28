@@ -3,37 +3,50 @@ import ReactDOM from 'react-dom';
 import type { AppMountParameters, CoreSetup } from '@kbn/core/public';
 
 type Step = { esql?: string; index?: string };
-type Message = { role: 'user' | 'assistant'; content: string; steps?: Step[]; error?: string };
+type Query = {
+  esql: string;
+  columns?: Array<{ name: string }>;
+  values?: unknown[][];
+  error?: string;
+};
+type Message = {
+  role: 'user' | 'assistant';
+  content: string;
+  steps?: Step[];
+  queries?: Query[];
+  error?: string;
+};
 type Thread = { id: string; title: string; messages: Message[] };
 
-const STORE_KEY = 'spikeAsk.threads';
-const MAX_HISTORY = 16;
+const DEFAULT_TITLE = 'New chat';
 
-// Thread state lives in sessionStorage only; J2-14 will move it to an index.
+// Threads live in Elasticsearch behind the proxy (J2-14). The page keeps only
+// what it shows: the list, and the messages of the thread that is open.
 type Action =
-  | { type: 'create'; id: string }
+  | { type: 'replace'; threads: Array<{ id: string; title: string }> }
+  | { type: 'add'; thread: { id: string; title: string } }
   | { type: 'rename'; id: string; title: string }
   | { type: 'delete'; id: string }
+  | { type: 'setMessages'; id: string; messages: Message[] }
   | { type: 'append'; id: string; message: Message }
   | { type: 'patchLast'; id: string; patch: Partial<Message> | ((m: Message) => Partial<Message>) };
 
 export function threadsReducer(threads: Thread[], a: Action): Thread[] {
   switch (a.type) {
-    case 'create':
-      return [{ id: a.id, title: 'New chat', messages: [] }, ...threads];
+    case 'replace':
+      return a.threads.map((t) => threads.find((x) => x.id === t.id) ?? { ...t, messages: [] });
+    case 'add':
+      return [{ ...a.thread, messages: [] }, ...threads];
     case 'rename':
-      return threads.map((t) => (t.id === a.id ? { ...t, title: a.title.trim() || t.title } : t));
+      return threads.map((t) => (t.id === a.id ? { ...t, title: a.title } : t));
     case 'delete':
       return threads.filter((t) => t.id !== a.id);
+    case 'setMessages':
+      return threads.map((t) => (t.id === a.id ? { ...t, messages: a.messages } : t));
     case 'append':
-      return threads.map((t) => {
-        if (t.id !== a.id) return t;
-        const title =
-          t.messages.length === 0 && a.message.role === 'user'
-            ? a.message.content.slice(0, 40)
-            : t.title;
-        return { ...t, title, messages: [...t.messages, a.message] };
-      });
+      return threads.map((t) =>
+        t.id === a.id ? { ...t, messages: [...t.messages, a.message] } : t
+      );
     case 'patchLast':
       return threads.map((t) => {
         if (t.id !== a.id || t.messages.length === 0) return t;
@@ -44,59 +57,86 @@ export function threadsReducer(threads: Thread[], a: Action): Thread[] {
   }
 }
 
-const newId = () => Math.random().toString(36).slice(2);
-
-function loadThreads(): Thread[] {
-  try {
-    const raw = JSON.parse(sessionStorage.getItem(STORE_KEY) ?? '[]');
-    return Array.isArray(raw) ? raw : [];
-  } catch {
-    return [];
-  }
-}
-
 // Ask page: threads in a sidebar, answers streamed from POST /api/spike_ask/question (SSE).
 const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
-  const [threads, setThreads] = useState<Thread[]>(() => loadThreads());
-  const [activeId, setActiveId] = useState<string>(() => loadThreads()[0]?.id ?? '');
+  const [threads, setThreads] = useState<Thread[]>([]);
+  const [activeId, setActiveId] = useState<string>('');
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
+  const [pageError, setPageError] = useState('');
   const abortRef = useRef<AbortController | null>(null);
-  const threadsRef = useRef(threads);
-  threadsRef.current = threads;
 
   const dispatch = (a: Action) => setThreads((ts) => threadsReducer(ts, a));
+  const fail = (err: unknown) => setPageError(err instanceof Error ? err.message : String(err));
+
+  // Opening a thread reads it back: the proxy re-runs its queries with today's rights.
+  const open = async (id: string) => {
+    setActiveId(id);
+    setPageError('');
+    try {
+      const res = await http.get<{
+        messages: Array<{
+          role: 'user' | 'assistant';
+          content: string;
+          steps?: Query[];
+        }>;
+      }>(`/api/spike_ask/conversations/${encodeURIComponent(id)}`);
+      dispatch({
+        type: 'setMessages',
+        id,
+        messages: res.messages.map((m) => ({ role: m.role, content: m.content, queries: m.steps })),
+      });
+    } catch (err) {
+      fail(err);
+    }
+  };
 
   useEffect(() => {
-    try {
-      sessionStorage.setItem(STORE_KEY, JSON.stringify(threads));
-    } catch {
-      // storage unavailable: threads live for this page only
-    }
-  }, [threads]);
+    (async () => {
+      try {
+        const res = await http.get<{ conversations: Array<{ id: string; title: string }> }>(
+          '/api/spike_ask/conversations'
+        );
+        dispatch({ type: 'replace', threads: res.conversations });
+        if (res.conversations[0]) await open(res.conversations[0].id);
+      } catch (err) {
+        fail(err);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const active = threads.find((t) => t.id === activeId);
 
-  const create = () => {
-    const id = newId();
-    dispatch({ type: 'create', id });
-    setActiveId(id);
+  const create = async (): Promise<string> => {
+    const c = await http.post<{ id: string; title: string }>('/api/spike_ask/conversations', {
+      body: JSON.stringify({ title: DEFAULT_TITLE }),
+    });
+    dispatch({ type: 'add', thread: c });
+    setActiveId(c.id);
+    return c.id;
   };
 
+  // shortcut: delete only hides the thread until reload; durable deletion is J2-15.
   const remove = (id: string) => {
     if (asking && id === activeId) abortRef.current?.abort();
     const rest = threads.filter((t) => t.id !== id);
     dispatch({ type: 'delete', id });
-    if (id === activeId) {
-      if (rest[0]) setActiveId(rest[0].id);
-      else create();
-    }
+    if (id === activeId) setActiveId(rest[0]?.id ?? '');
   };
 
-  const rename = (t: Thread) => {
+  const rename = async (t: Thread) => {
     // shortcut: window.prompt, swap for an inline input when the UI is polished.
-    const title = window.prompt('Rename chat', t.title);
-    if (title) dispatch({ type: 'rename', id: t.id, title });
+    const title = window.prompt('Rename chat', t.title)?.trim();
+    if (!title) return;
+    try {
+      await http.patch(`/api/spike_ask/conversations/${encodeURIComponent(t.id)}`, {
+        body: JSON.stringify({ title }),
+      });
+      dispatch({ type: 'rename', id: t.id, title });
+    } catch (err) {
+      fail(err);
+    }
   };
 
   const stop = () => abortRef.current?.abort();
@@ -104,26 +144,35 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
   const send = async () => {
     const text = question.trim();
     if (!text || asking) return;
+    setAsking(true);
+    setPageError('');
     let id = activeId;
-    if (!id || !active) {
-      id = newId();
-      dispatch({ type: 'create', id });
-      setActiveId(id);
+    try {
+      if (!id) id = await create();
+    } catch (err) {
+      fail(err);
+      setAsking(false);
+      return;
     }
-    const history = (threadsRef.current.find((t) => t.id === id)?.messages ?? [])
-      .filter((m) => m.content)
-      .slice(-MAX_HISTORY)
-      .map(({ role, content }) => ({ role, content }));
+    if ((threads.find((t) => t.id === id)?.messages.length ?? 0) === 0) {
+      // The first question names the thread.
+      const title = text.slice(0, 40);
+      http
+        .patch(`/api/spike_ask/conversations/${encodeURIComponent(id)}`, {
+          body: JSON.stringify({ title }),
+        })
+        .then(() => dispatch({ type: 'rename', id, title }))
+        .catch(fail);
+    }
     dispatch({ type: 'append', id, message: { role: 'user', content: text } });
     dispatch({ type: 'append', id, message: { role: 'assistant', content: '', steps: [] } });
     setQuestion('');
-    setAsking(true);
     const ac = new AbortController();
     abortRef.current = ac;
     try {
       const res = await http.fetch('/api/spike_ask/question', {
         method: 'POST',
-        body: JSON.stringify({ question: text, history }),
+        body: JSON.stringify({ question: text, conversation_id: id }),
         headers: { 'Content-Type': 'application/json' },
         asResponse: true,
         rawResponse: true,
@@ -152,7 +201,12 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
             dispatch({
               type: 'patchLast',
               id,
-              patch: (m) => ({ content: ev.answer ?? m.content, error: ev.error }),
+              patch: (m) => ({
+                content: ev.answer ?? m.content,
+                error: ev.error,
+                steps: [],
+                queries: ev.steps,
+              }),
             });
           } else if (name === 'error') {
             dispatch({ type: 'patchLast', id, patch: { error: ev.error } });
@@ -194,7 +248,7 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
       <h1>Ask</h1>
       <div style={{ display: 'flex', gap: 16 }}>
         <aside style={{ width: 220, flexShrink: 0 }}>
-          <button onClick={create} disabled={asking} style={{ width: '100%' }}>
+          <button onClick={() => create().catch(fail)} disabled={asking} style={{ width: '100%' }}>
             + New chat
           </button>
           {threads.map((t) => (
@@ -208,7 +262,7 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
               }}
             >
               <button
-                onClick={() => setActiveId(t.id)}
+                onClick={() => open(t.id)}
                 disabled={asking}
                 style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis' }}
               >
@@ -224,6 +278,7 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
           ))}
         </aside>
         <main style={{ flex: 1, minWidth: 0 }}>
+          {pageError && <pre style={{ color: 'crimson', whiteSpace: 'pre-wrap' }}>{pageError}</pre>}
           {(active?.messages ?? []).map((m, i) => (
             <div key={i} style={{ margin: '8px 0' }}>
               <strong>{m.role === 'user' ? 'You' : 'Assistant'}</strong>
@@ -232,6 +287,33 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
                 <div key={j} style={{ fontSize: 12, color: '#69707d' }}>
                   {s.esql ? `ES|QL: ${s.esql}` : `schema: ${s.index}`}
                 </div>
+              ))}
+              {(m.queries ?? []).map((q, j) => (
+                <details key={j}>
+                  <summary>Query {j + 1}</summary>
+                  <pre style={{ whiteSpace: 'pre-wrap' }}>{q.esql}</pre>
+                  {q.error && <pre style={{ color: 'crimson', whiteSpace: 'pre-wrap' }}>{q.error}</pre>}
+                  {q.columns && q.columns.length > 0 && (
+                    <table border={1} cellPadding={4} style={{ borderCollapse: 'collapse' }}>
+                      <thead>
+                        <tr>
+                          {q.columns.map((c) => (
+                            <th key={c.name}>{c.name}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(q.values ?? []).map((row, ri) => (
+                          <tr key={ri}>
+                            {row.map((v, k) => (
+                              <td key={k}>{v === null ? '' : String(v)}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </details>
               ))}
               {m.error && <pre style={{ color: 'crimson', whiteSpace: 'pre-wrap' }}>{m.error}</pre>}
             </div>

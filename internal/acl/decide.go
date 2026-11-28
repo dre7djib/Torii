@@ -29,6 +29,9 @@ func (p *Policy) decide(id auth.Identity, ctx DecideContext, indices []string, a
 	}
 	var rule string
 	for _, index := range indices {
+		if IsReserved(index) {
+			return "", fmt.Errorf("access denied to index %s", index)
+		}
 		name, ok := p.allows(id, ctx, index, action)
 		if !ok {
 			return "", fmt.Errorf("access denied to index %s", index)

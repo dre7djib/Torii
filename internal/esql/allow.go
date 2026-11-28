@@ -43,6 +43,11 @@ func Allow(ctx context.Context, query string, id auth.Identity, dc acl.DecideCon
 	if len(indices) == 0 {
 		return nil
 	}
+	for _, name := range indices {
+		if acl.IsReserved(name) {
+			return fmt.Errorf("access denied to index %s", name)
+		}
+	}
 	if resolver == nil {
 		return fmt.Errorf("access denied: index resolver not configured")
 	}

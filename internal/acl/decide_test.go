@@ -144,3 +144,18 @@ func TestDecideOnlyReadActionCanBeGranted(t *testing.T) {
 		}
 	}
 }
+
+func TestReservedNamesDeniedEvenByWildcardOrNamedRule(t *testing.T) {
+	for _, pattern := range []string{"*", "proxy-conversations*", ".ds-proxy-conversations-messages*"} {
+		p, err := Parse([]Rule{{Name: "all", Groups: []string{"g"}, Indices: []string{pattern}, Actions: []string{"read"}}}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := auth.Identity{Subject: "alice", Groups: []string{"g"}}
+		for _, idx := range []string{"proxy-conversations", "proxy-conversations-messages", ".ds-proxy-conversations-messages-2026.11.28-000001"} {
+			if err := p.Decide(id, DecideContext{}, []string{idx}, ActionRead); err == nil {
+				t.Fatalf("pattern %q granted %q", pattern, idx)
+			}
+		}
+	}
+}

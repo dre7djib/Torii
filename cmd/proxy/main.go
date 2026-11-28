@@ -20,6 +20,7 @@ import (
 	"proxy/internal/audit"
 	"proxy/internal/auth"
 	"proxy/internal/config"
+	"proxy/internal/conv"
 	"proxy/internal/es"
 	"proxy/internal/esql"
 	"proxy/internal/idtoken"
@@ -82,11 +83,42 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Conversation storage (J2-14) must exist before the proxy serves.
+	if cs := newConvStore(cfg); cs != nil {
+		if err := ensureConversations(cs); err != nil {
+			fmt.Fprintf(os.Stderr, "proxy: conversation storage: %s\n", err)
+			os.Exit(1)
+		}
+	}
+
 	fmt.Fprintf(os.Stderr, "listening on %s\n", cfg.Listen)
 	if err := http.ListenAndServe(cfg.Listen, proxy.Instrument(mux)); err != nil {
 		fmt.Fprintf(os.Stderr, "proxy: %s\n", err)
 		os.Exit(1)
 	}
+}
+
+// newConvStore returns the conversation store, or nil when Ask is off.
+func newConvStore(cfg *config.Config) *conv.Store {
+	if cfg.Model.URL == "" {
+		return nil
+	}
+	return &conv.Store{URL: cfg.Elasticsearch.URL, User: cfg.Elasticsearch.RunAsUser, Password: cfg.Elasticsearch.RunAsPassword}
+}
+
+// ensureConversations retries briefly: Elasticsearch may still be starting.
+func ensureConversations(cs *conv.Store) error {
+	var err error
+	for i := 0; i < 5; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		err = cs.Ensure(ctx)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		time.Sleep(3 * time.Second)
+	}
+	return err
 }
 
 // cliFlags is every flag the binary accepts: -config always; the rest
@@ -471,6 +503,7 @@ func buildMux(cfg *config.Config, policy func() *acl.Policy) (http.Handler, erro
 			RunAsUser: cfg.Elasticsearch.RunAsUser, RunAsPassword: cfg.Elasticsearch.RunAsPassword,
 			ModelURL: cfg.Model.URL, ModelKey: cfg.Model.APIKey, ModelName: cfg.Model.Name, ModelReasoningEffort: cfg.Model.ReasoningEffort,
 			Audit: accessLog,
+			Store: newConvStore(cfg),
 		},
 		IdentityTokens: idIssuer,
 		Target:         target,

@@ -21,6 +21,7 @@ import (
 	"proxy/internal/acl"
 	"proxy/internal/audit"
 	"proxy/internal/auth"
+	"proxy/internal/conv"
 	"proxy/internal/esql"
 )
 
@@ -68,7 +69,11 @@ type Handler struct {
 	ModelName string
 	// ModelReasoningEffort is sent as reasoning_effort when non-empty.
 	ModelReasoningEffort string
-	HTTPClient           *http.Client
+
+	// Store keeps conversations (J2-14). Nil: conversation_id is refused and
+	// /_proxy/conversations answers 503.
+	Store      *conv.Store
+	HTTPClient *http.Client
 }
 
 // History bounds: earlier turns only, no tool results (J2-14 forbids storing them).
@@ -83,8 +88,9 @@ type historyMsg struct {
 }
 
 type request struct {
-	Question string       `json:"question"`
-	History  []historyMsg `json:"history"`
+	Question       string       `json:"question"`
+	History        []historyMsg `json:"history"`
+	ConversationID string       `json:"conversation_id"`
 }
 
 // sink writes either one JSON object or SSE events, depending on Accept.
@@ -215,6 +221,15 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id auth.Identity
 		writeJSON(w, http.StatusBadRequest, response{Error: "question required"})
 		return
 	}
+	if req.ConversationID != "" {
+		// The stored thread replaces whatever history the browser sent.
+		hist, code, msg := h.storedHistory(r.Context(), id, req.ConversationID)
+		if msg != "" {
+			writeJSON(w, code, response{Error: msg})
+			return
+		}
+		req.History = hist
+	}
 	if msg := checkHistory(req.History); msg != "" {
 		writeJSON(w, http.StatusBadRequest, response{Error: msg})
 		return
@@ -248,12 +263,19 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id auth.Identity
 
 	var steps []step
 	var lastDenial string
+	var tokens int
+	end := func(answer string, capped bool) {
+		resp := finish(out, answer, steps, lastDenial, capped)
+		if req.ConversationID != "" {
+			h.persist(id, req, resp, lastDenial, tokens)
+		}
+	}
 	for turn := 0; turn < maxTurns; turn++ {
 		// Client gone (Stop) or deadline: no further model call, no tool run.
 		if ctx.Err() != nil {
 			return
 		}
-		msg, err := h.complete(ctx, msgs, out.token)
+		msg, err := h.complete(ctx, msgs, out.token, &tokens)
 		if err != nil {
 			if ctx.Err() == nil {
 				out.fail(http.StatusBadGateway, "model call failed")
@@ -261,7 +283,7 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id auth.Identity
 			return
 		}
 		if len(msg.ToolCalls) == 0 {
-			finish(out, strings.TrimSpace(msg.Content), steps, lastDenial, false)
+			end(strings.TrimSpace(msg.Content), false)
 			return
 		}
 		msgs = append(msgs, msg)
@@ -290,7 +312,7 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id auth.Identity
 			})
 		}
 	}
-	finish(out, "", steps, lastDenial, true)
+	end("", true)
 }
 
 // checkHistory returns an error text, or "" when history is acceptable.
@@ -311,7 +333,7 @@ func checkHistory(h []historyMsg) string {
 
 // finish writes the answer. A denial with no successful query replaces the
 // error so the caller sees the hook text, not a model invention.
-func finish(s *sink, answer string, steps []step, lastDenial string, capped bool) {
+func finish(s *sink, answer string, steps []step, lastDenial string, capped bool) response {
 	out := response{Answer: answer, Steps: steps}
 	if capped {
 		out.Error = "stopped after 6 turns"
@@ -323,6 +345,7 @@ func finish(s *sink, answer string, steps []step, lastDenial string, capped bool
 		out.Error = "empty model reply"
 	}
 	s.done(out)
+	return out
 }
 
 // execTool runs one tool call. Unknown names never reach Elasticsearch.
@@ -556,12 +579,14 @@ func flatten(prefix string, props map[string]json.RawMessage, out map[string]str
 // complete runs one streaming chat completion. onToken receives each content
 // delta as it arrives; tool-call fragments are accumulated, never forwarded.
 // A message with no tool call is the answer.
-func (h *Handler) complete(ctx context.Context, msgs []chatMessage, onToken func(string)) (chatMessage, error) {
+func (h *Handler) complete(ctx context.Context, msgs []chatMessage, onToken func(string), tokens *int) (chatMessage, error) {
 	body := map[string]any{
 		"model":    h.ModelName,
 		"messages": msgs,
 		"tools":    agentTools,
 		"stream":   true,
+		// usage arrives in a last chunk with no choices (OpenAI-compatible).
+		"stream_options": map[string]any{"include_usage": true},
 	}
 	if h.ModelReasoningEffort != "" {
 		body["reasoning_effort"] = h.ModelReasoningEffort
@@ -599,6 +624,9 @@ func (h *Handler) complete(ctx context.Context, msgs []chatMessage, onToken func
 			break
 		}
 		var chunk struct {
+			Usage *struct {
+				TotalTokens int `json:"total_tokens"`
+			} `json:"usage"`
 			Choices []struct {
 				Delta struct {
 					Content   string `json:"content"`
@@ -613,7 +641,13 @@ func (h *Handler) complete(ctx context.Context, msgs []chatMessage, onToken func
 				} `json:"delta"`
 			} `json:"choices"`
 		}
-		if json.Unmarshal([]byte(data), &chunk) != nil || len(chunk.Choices) == 0 {
+		if json.Unmarshal([]byte(data), &chunk) != nil {
+			continue
+		}
+		if chunk.Usage != nil && tokens != nil {
+			*tokens += chunk.Usage.TotalTokens
+		}
+		if len(chunk.Choices) == 0 {
 			continue
 		}
 		d := chunk.Choices[0].Delta

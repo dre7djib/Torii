@@ -122,6 +122,10 @@ func (rl *relay) serveHTTP(w http.ResponseWriter, r *http.Request) {
 				rl.activate(w, r)
 				return
 			}
+			if touchesConversations(r) {
+				http.Error(w, "access denied", http.StatusForbidden)
+				return
+			}
 			rl.proxy.ServeHTTP(w, r)
 			return
 		}
@@ -165,7 +169,7 @@ func (rl *relay) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if rl.cfg.Kerberos != nil {
 		w.Header().Set("WWW-Authenticate", "Negotiate")
 	}
-	if rl.isTokenRoute(r) || isAskRoute(r) {
+	if rl.isTokenRoute(r) || isAskRoute(r) || isConversationsRoute(r) {
 		identityTokenError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
@@ -201,6 +205,10 @@ func (rl *relay) decideAndForward(w http.ResponseWriter, r *http.Request, id aut
 	}
 	if isAskRoute(r) {
 		rl.cfg.Ask.Serve(w, r, id)
+		return
+	}
+	if isConversationsRoute(r) {
+		rl.cfg.Ask.ServeConversations(w, r, id)
 		return
 	}
 	if r.URL.Path == selfAuthenticatePath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
@@ -301,6 +309,26 @@ const IdentityTokenPath = "/_proxy/identity-token"
 
 func (rl *relay) isTokenRoute(r *http.Request) bool {
 	return rl.cfg.IdentityTokens != nil && r.Method == http.MethodPost && r.URL.Path == IdentityTokenPath
+}
+
+// isConversationsRoute matches /_proxy/conversations and /_proxy/conversations/{id}.
+func isConversationsRoute(r *http.Request) bool {
+	return r.URL.Path == ask.ConversationsPath || strings.HasPrefix(r.URL.Path, ask.ConversationsPath+"/")
+}
+
+// touchesConversations is true when a passthrough request names the hidden
+// conversation storage in its path, or in the body of an ES|QL query.
+// shortcut: textual match on the name; a wildcard such as proxy-* is not caught.
+func touchesConversations(r *http.Request) bool {
+	if acl.MentionsReserved(r.URL.Path) || acl.MentionsReserved(r.URL.RawQuery) {
+		return true
+	}
+	if r.Method != http.MethodPost || !acl.IsESQL(r.URL.Path) || r.Body == nil {
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body))
+	return err != nil || acl.MentionsReserved(string(body))
 }
 
 func isAskRoute(r *http.Request) bool {
