@@ -12,6 +12,7 @@ export function registerQuestionRoute(router: IRouter, deps: { logger: Logger })
       validate: {
         body: schema.object({
           question: schema.maybe(schema.string()),
+          conversation_id: schema.maybe(schema.string()),
           history: schema.maybe(
             schema.arrayOf(
               schema.object({ role: schema.string(), content: schema.string() }),

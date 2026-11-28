@@ -603,3 +603,39 @@ func TestRelayIdentityToken(t *testing.T) {
 		t.Fatal("identity-token request was proxied")
 	}
 }
+
+func TestPassthroughCannotReachConversationStorage(t *testing.T) {
+	cases := []struct {
+		name, method, path, body string
+	}{
+		{"search", http.MethodGet, "/proxy-conversations/_search", ""},
+		{"stream search", http.MethodPost, "/proxy-conversations-messages/_search", "{}"},
+		{"backing index", http.MethodGet, "/.ds-proxy-conversations-messages-2026.11.28-000001/_search", ""},
+		{"esql", http.MethodPost, "/_query", `{"query":"FROM proxy-conversations | LIMIT 1"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			relay, called := newTestRelay(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Authorization", basicHeader("kibana_system", "kibana-pass"))
+			rec := httptest.NewRecorder()
+			relay.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden || *called {
+				t.Fatalf("status %d, relayed=%v", rec.Code, *called)
+			}
+		})
+	}
+	// An ordinary ES|QL query from the same account still goes through, body intact.
+	var got string
+	relay, called := newTestRelay(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = string(b)
+	})
+	body := `{"query":"FROM logs | LIMIT 1"}`
+	req := httptest.NewRequest(http.MethodPost, "/_query", strings.NewReader(body))
+	req.Header.Set("Authorization", basicHeader("kibana_system", "kibana-pass"))
+	relay.ServeHTTP(httptest.NewRecorder(), req)
+	if !*called || got != body {
+		t.Fatalf("relayed=%v body=%q", *called, got)
+	}
+}

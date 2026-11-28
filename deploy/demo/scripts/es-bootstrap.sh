@@ -30,10 +30,16 @@ curl -sf -X PUT "${AUTH[@]}" -H "Content-Type: application/json" \
   -d '{"cluster": [], "indices": [], "run_as": ["alice", "bob", "carol"]}' >/dev/null
 echo "OK"
 
+echo "Role proxy_conversations (hidden conversation storage only)..."
+curl -sf -X PUT "${AUTH[@]}" -H "Content-Type: application/json" \
+  "${ES_URL}/_security/role/proxy_conversations" \
+  -d '{"cluster": ["manage_index_templates"], "indices": [{"names": ["proxy-conversations", "proxy-conversations-messages"], "privileges": ["create_index", "write", "read", "manage", "view_index_metadata"]}]}' >/dev/null
+echo "OK"
+
 echo "Service user proxy_service (relay run_as)..."
 curl -sf -X PUT "${AUTH[@]}" -H "Content-Type: application/json" \
   "${ES_URL}/_security/user/proxy_service" \
-  -d "{\"password\": \"${PROXY_SERVICE_PASSWORD}\", \"roles\": [\"proxy_runas\"], \"full_name\": \"Proxy service (relay run_as)\"}" >/dev/null
+  -d "{\"password\": \"${PROXY_SERVICE_PASSWORD}\", \"roles\": [\"proxy_runas\", \"proxy_conversations\"], \"full_name\": \"Proxy service (relay run_as)\"}" >/dev/null
 echo "OK"
 
 create_stub_role() {

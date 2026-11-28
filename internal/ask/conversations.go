@@ -1,0 +1,225 @@
+package ask
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"proxy/internal/acl"
+	"proxy/internal/auth"
+	"proxy/internal/conv"
+	"proxy/internal/esql"
+)
+
+// ConversationsPath is the prefix of the conversation API.
+const ConversationsPath = "/_proxy/conversations"
+
+// maxReplay caps the stored queries re-run by one GET.
+// shortcut: first 20 queries only, page the replay if threads grow.
+const maxReplay = 20
+
+// storedHistory loads question/answer pairs of one thread of this caller.
+func (h *Handler) storedHistory(ctx context.Context, id auth.Identity, convID string) ([]historyMsg, int, string) {
+	if h.Store == nil {
+		return nil, http.StatusServiceUnavailable, "conversations not configured"
+	}
+	if _, err := h.Store.Get(ctx, id.Subject, convID); err != nil {
+		if errors.Is(err, conv.ErrNotFound) {
+			return nil, http.StatusNotFound, "conversation not found"
+		}
+		return nil, http.StatusBadGateway, "conversation lookup failed"
+	}
+	msgs, err := h.Store.Messages(ctx, id.Subject, convID, maxHistory)
+	if err != nil {
+		return nil, http.StatusBadGateway, "conversation lookup failed"
+	}
+	hist := make([]historyMsg, 0, len(msgs))
+	for _, m := range msgs {
+		if (m.Role == "user" || m.Role == "assistant") && m.Content != "" {
+			hist = append(hist, historyMsg{Role: m.Role, Content: clip(m.Content, maxHistoryBytes)})
+		}
+	}
+	return hist, 0, ""
+}
+
+// persist appends the finished turn. It runs after the answer is sent, on its
+// own deadline (the client may already be gone), and only logs on failure
+// without the content. Result rows are never stored.
+func (h *Handler) persist(id auth.Identity, req request, resp response, lastDenial string, tokens int) {
+	if h.Store == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	var queries, indices []string
+	for _, st := range resp.Steps {
+		queries = append(queries, conv.Mask(st.ESQL))
+		indices = append(indices, esql.Parse(st.ESQL).Indices...)
+	}
+	hook := "allowed"
+	if lastDenial != "" {
+		hook = conv.Mask(lastDenial)
+	}
+	answer := resp.Answer
+	if answer == "" {
+		answer = resp.Error
+	}
+	err := h.Store.Append(ctx, id.Subject, req.ConversationID,
+		conv.Message{Role: "user", Content: conv.Mask(req.Question)},
+		conv.Message{Role: "assistant", Content: conv.Mask(answer), Esql: queries, Indices: indices,
+			Hook: hook, Model: h.ModelName, Tokens: tokens},
+	)
+	if err != nil {
+		log.Printf("conversations: store turn failed: %v", err)
+	}
+}
+
+type convMessage struct {
+	Role    string      `json:"role"`
+	Content string      `json:"content"`
+	Hook    string      `json:"hook,omitempty"`
+	Steps   []replayRow `json:"steps,omitempty"`
+}
+
+// replayRow is a stored query run again now: fresh rows, or the refusal.
+type replayRow struct {
+	ESQL    string          `json:"esql"`
+	Columns json.RawMessage `json:"columns,omitempty"`
+	Values  json.RawMessage `json:"values,omitempty"`
+	Error   string          `json:"error,omitempty"`
+}
+
+// ServeConversations answers /_proxy/conversations[/{id}] for an authenticated
+// caller. Every read and write is filtered on the caller's subject; another
+// user's thread is a 404.
+func (h *Handler) ServeConversations(w http.ResponseWriter, r *http.Request, id auth.Identity) {
+	w.Header().Set("X-elastic-product", "Elasticsearch")
+	if h == nil || h.Store == nil {
+		writeJSON(w, http.StatusServiceUnavailable, response{Error: "conversations not configured"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), loopTimeout)
+	defer cancel()
+
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, ConversationsPath), "/")
+	switch {
+	case rest == "" && r.Method == http.MethodPost:
+		var body struct {
+			Title string `json:"title"`
+		}
+		if !readBody(w, r, &body) {
+			return
+		}
+		title := strings.TrimSpace(body.Title)
+		if title == "" {
+			title = "New chat"
+		}
+		c, err := h.Store.Create(ctx, id.Subject, clip(title, 200))
+		if err != nil {
+			log.Printf("conversations: create failed: %v", err)
+			writeAny(w, http.StatusBadGateway, map[string]string{"error": "conversation store failed"})
+			return
+		}
+		writeAny(w, http.StatusOK, c)
+	case rest == "" && r.Method == http.MethodGet:
+		list, err := h.Store.List(ctx, id.Subject)
+		if err != nil {
+			log.Printf("conversations: list failed: %v", err)
+			writeAny(w, http.StatusBadGateway, map[string]string{"error": "conversation store failed"})
+			return
+		}
+		writeAny(w, http.StatusOK, map[string]any{"conversations": list})
+	case rest != "" && !strings.Contains(rest, "/") && r.Method == http.MethodGet:
+		h.getConversation(ctx, w, id, rest, acl.DecideContext{RemoteAddr: r.RemoteAddr, Method: r.Method, Time: time.Now()})
+	case rest != "" && !strings.Contains(rest, "/") && r.Method == http.MethodPatch:
+		var body struct {
+			Title string `json:"title"`
+		}
+		if !readBody(w, r, &body) {
+			return
+		}
+		title := strings.TrimSpace(body.Title)
+		if title == "" {
+			writeAny(w, http.StatusBadRequest, map[string]string{"error": "title required"})
+			return
+		}
+		if err := h.Store.Rename(ctx, id.Subject, rest, clip(title, 200)); err != nil {
+			storeError(w, err)
+			return
+		}
+		writeAny(w, http.StatusOK, map[string]string{"id": rest, "title": conv.Mask(clip(title, 200))})
+	default:
+		writeAny(w, http.StatusNotFound, map[string]string{"error": "not found"})
+	}
+}
+
+// getConversation returns the thread with its stored text and every stored
+// ES|QL re-run now with the caller's current rights. Fresh rows are not written back.
+func (h *Handler) getConversation(ctx context.Context, w http.ResponseWriter, id auth.Identity, convID string, dc acl.DecideContext) {
+	c, err := h.Store.Get(ctx, id.Subject, convID)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	stored, err := h.Store.Messages(ctx, id.Subject, convID, 200)
+	if err != nil {
+		log.Printf("conversations: read failed: %v", err)
+		writeAny(w, http.StatusBadGateway, map[string]string{"error": "conversation store failed"})
+		return
+	}
+	replayed := 0
+	msgs := make([]convMessage, 0, len(stored))
+	for _, m := range stored {
+		cm := convMessage{Role: m.Role, Content: m.Content, Hook: m.Hook}
+		for _, q := range m.Esql {
+			row := replayRow{ESQL: q}
+			if replayed >= maxReplay {
+				row.Error = "not re-run (too many queries in this thread)"
+			} else {
+				replayed++
+				if err := h.beforeRun(ctx, id, dc, q); err != nil {
+					h.writeAudit(id, q, 0, err)
+					row.Error = err.Error()
+				} else if cols, vals, err := h.run(ctx, id, q); err != nil {
+					h.writeAudit(id, q, 0, nil)
+					row.Error = clip(err.Error(), 500)
+				} else {
+					h.writeAudit(id, q, rowCount(vals), nil)
+					row.Columns, row.Values = afterRun(cols, vals)
+				}
+			}
+			cm.Steps = append(cm.Steps, row)
+		}
+		msgs = append(msgs, cm)
+	}
+	writeAny(w, http.StatusOK, map[string]any{"id": c.ID, "title": c.Title, "updated_at": c.UpdatedAt, "messages": msgs})
+}
+
+func storeError(w http.ResponseWriter, err error) {
+	if errors.Is(err, conv.ErrNotFound) {
+		writeAny(w, http.StatusNotFound, map[string]string{"error": "conversation not found"})
+		return
+	}
+	log.Printf("conversations: store failed: %v", err)
+	writeAny(w, http.StatusBadGateway, map[string]string{"error": "conversation store failed"})
+}
+
+func readBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(v); err != nil && !errors.Is(err, io.EOF) {
+		writeAny(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return false
+	}
+	return true
+}
+
+func writeAny(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
