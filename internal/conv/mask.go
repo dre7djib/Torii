@@ -1,6 +1,9 @@
 package conv
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 var maskers = []*regexp.Regexp{
 	regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`),
@@ -16,4 +19,16 @@ func Mask(s string) string {
 		s = re.ReplaceAllString(s, "***")
 	}
 	return s
+}
+
+// maxQuestion is the length of the stored question keyword.
+const maxQuestion = 256
+
+// Question is the usage key of a user question: masked, lower-cased, cut.
+func Question(s string) string {
+	r := []rune(strings.ToLower(strings.TrimSpace(Mask(s))))
+	if len(r) > maxQuestion {
+		r = r[:maxQuestion]
+	}
+	return string(r)
 }

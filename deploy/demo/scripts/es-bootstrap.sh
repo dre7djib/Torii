@@ -24,10 +24,10 @@ until curl -s -X POST "${AUTH[@]}" \
 done
 echo "kibana_system ready."
 
-echo "Role proxy_runas (run_as: alice, bob, carol)..."
+echo "Role proxy_runas (run_as: alice, bob, carol, eve)..."
 curl -sf -X PUT "${AUTH[@]}" -H "Content-Type: application/json" \
   "${ES_URL}/_security/role/proxy_runas" \
-  -d '{"cluster": [], "indices": [], "run_as": ["alice", "bob", "carol"]}' >/dev/null
+  -d '{"cluster": [], "indices": [], "run_as": ["alice", "bob", "carol", "eve"]}' >/dev/null
 echo "OK"
 
 echo "Role proxy_conversations (hidden conversation storage only)..."
@@ -44,6 +44,11 @@ echo "OK"
 
 create_stub_role() {
   local role_name="$1"
+  # setup re-runs whenever kibana is recreated: never wipe a role kibana-setup already completed.
+  if curl -sf "${AUTH[@]}" "${ES_URL}/_security/role/${role_name}" >/dev/null; then
+    echo "Role ${role_name} already present, kept."
+    return
+  fi
   echo "Stub role ${role_name} (completed by kibana-bootstrap.sh)..."
   curl -sf -X PUT "${AUTH[@]}" -H "Content-Type: application/json" \
     "${ES_URL}/_security/role/${role_name}" -d '{"cluster": [], "indices": []}' >/dev/null
@@ -51,6 +56,7 @@ create_stub_role() {
 }
 create_stub_role equipe_a_viewer
 create_stub_role equipe_a_editor
+create_stub_role equipe_a_admin
 create_stub_role equipe_b_viewer
 
 create_native_user() {
@@ -64,6 +70,7 @@ create_native_user() {
 create_native_user alice "Alice Martin" equipe_a_viewer
 create_native_user bob "Bob Durand" equipe_a_editor
 create_native_user carol "Carol Petit" equipe_b_viewer
+create_native_user eve "Eve Bernard" equipe_a_admin
 
 echo "API key for the proxy's index resolver (view_index_metadata)..."
 api_key_response=$(curl -sf -X POST "${AUTH[@]}" -H "Content-Type: application/json" \

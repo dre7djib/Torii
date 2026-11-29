@@ -513,6 +513,10 @@ func buildMux(cfg *config.Config, policy func() *acl.Policy) (http.Handler, erro
 	resolver := acl.NewESResolver(cfg.Elasticsearch.URL, cfg.Elasticsearch.APIKey)
 	enrich := &esql.EnrichClient{URL: cfg.Elasticsearch.URL, APIKey: cfg.Elasticsearch.APIKey}
 	accessLog := audit.New(os.Stdout, cfg.Mask)
+	teamsCfg, err := teams.Parse(cfg.Teams)
+	if err != nil {
+		return nil, err
+	}
 	mux.Handle("/", es.NewRelay(es.Config{
 		Ask: &ask.Handler{
 			Target: target, Policy: policy, Resolver: resolver, Enrich: enrich,
@@ -521,6 +525,7 @@ func buildMux(cfg *config.Config, policy func() *acl.Policy) (http.Handler, erro
 			Audit:  accessLog,
 			Store:  newConvStore(cfg),
 			Budget: newBudget(cfg),
+			Teams:  teamsCfg,
 		},
 		IdentityTokens: idIssuer,
 		Target:         target,

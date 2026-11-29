@@ -15,6 +15,7 @@ import (
 	"proxy/internal/audit"
 	"proxy/internal/auth"
 	"proxy/internal/conv"
+	"proxy/internal/teams"
 )
 
 // convFake is a tiny in-memory stand-in for the two hidden storage objects.
@@ -409,5 +410,88 @@ func TestEditRankOutOfRangeAndOtherUser(t *testing.T) {
 	}
 	if got := strings.Join(cf.threadContents(id), "|"); got != "Q1|A1" {
 		t.Fatalf("thread changed: %s", got)
+	}
+}
+
+func usageTeams(t *testing.T) *teams.Config {
+	t.Helper()
+	tc, err := teams.Parse([]teams.Team{{
+		Name: "equipe-a", Space: "equipe-a", Indices: []string{"equipe-a-*"},
+		Levels: map[string][]string{"viewer": {"equipe-a-viewer"}, "admin": {"equipe-a-admin"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tc
+}
+
+func TestUsageRefusedRunAndTeamAreStored(t *testing.T) {
+	f := newFakes(t,
+		toolCallMsg("1", "run_esql", map[string]string{"query": "FROM equipe-b-sample | LIMIT 1"}), // ACL refuses
+		toolCallMsg("2", "run_esql", map[string]string{"query": "FROM equipe-a-sample | LIMIT 1"}), // runs
+		answer("done"),
+	)
+	cf, store := newConvFake(t)
+	f.h.Store, f.h.Teams = store, usageTeams(t)
+	_, c := f.api("POST", ConversationsPath, `{}`, "alice")
+	f.post(`{"question":"  Errors for Bob@Example.com? ","conversation_id":"` + c["id"].(string) + `"}`)
+
+	if len(cf.msgs) != 2 {
+		t.Fatalf("msgs %v", cf.msgs)
+	}
+	u, a := cf.msgs[0], cf.msgs[1]
+	if u["question"] != "errors for ***?" {
+		t.Fatalf("question %v", u["question"])
+	}
+	ran, failed := a["ran"].(float64), a["failed"].(float64)
+	if ran != 1 || failed != 1 || failed/(ran+failed) != 0.5 {
+		t.Fatalf("ran %v failed %v", ran, failed)
+	}
+	if got := a["teams"].([]any); len(got) != 1 || got[0] != "equipe-a" {
+		t.Fatalf("teams %v", got)
+	}
+}
+
+func TestUsageTeamNoneWithoutTeam(t *testing.T) {
+	f := newFakes(t, answer("hi"))
+	cf, store := newConvFake(t)
+	f.h.Store = store
+	_, c := f.api("POST", ConversationsPath, `{}`, "alice")
+	f.post(`{"question":"q","conversation_id":"` + c["id"].(string) + `"}`)
+	if got := cf.msgs[1]["teams"].([]any); len(got) != 1 || got[0] != "none" {
+		t.Fatalf("teams %v", got)
+	}
+}
+
+func usageCall(f *fakes, groups ...string) (int, string) {
+	w := httptest.NewRecorder()
+	f.h.ServeUsage(w, httptest.NewRequest("GET", UsagePath, nil), auth.Identity{Subject: "u", Groups: groups})
+	return w.Code, w.Body.String()
+}
+
+func TestUsageAdminSeesThreeBlocksViewerGets403(t *testing.T) {
+	es := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"aggregations":{
+			"questions":{"buckets":[{"key":"how many errors?","doc_count":7}]},
+			"ran":{"value":3},"failed":{"value":1},
+			"teams":{"buckets":[{"key":"equipe-a","doc_count":2,"tokens":{"value":1200}}]}}}`))
+	}))
+	defer es.Close()
+	f := newFakes(t)
+	f.h.Store, f.h.Teams = &conv.Store{URL: es.URL}, usageTeams(t)
+
+	code, body := usageCall(f, "equipe-a-admin")
+	var got conv.UsageReport
+	json.Unmarshal([]byte(body), &got)
+	if code != 200 || len(got.Questions) != 1 || got.Questions[0].Count != 7 ||
+		got.Queries.Rate != 0.25 || len(got.TokensByTeam) != 1 || got.TokensByTeam[0].Tokens != 1200 {
+		t.Fatalf("%d %s", code, body)
+	}
+
+	for _, groups := range [][]string{{"equipe-a-viewer"}, nil} {
+		code, body := usageCall(f, groups...)
+		if code != 403 || strings.Contains(body, "errors") || strings.Contains(body, "1200") {
+			t.Fatalf("%v: %d %s", groups, code, body)
+		}
 	}
 }

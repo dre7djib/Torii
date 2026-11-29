@@ -23,6 +23,7 @@ import (
 	"proxy/internal/auth"
 	"proxy/internal/conv"
 	"proxy/internal/esql"
+	"proxy/internal/teams"
 )
 
 // Path is where Kibana (asCurrentUser) posts a question.
@@ -80,6 +81,10 @@ type Handler struct {
 	// Budget caps tools, documents and tokens per turn and per conversation
 	// (J2-13). Nil: no budget.
 	Budget *Budget
+
+	// Teams maps a caller's groups to teams: tags each stored turn and gates
+	// /_proxy/usage to admins (J2-17). Nil: turns are tagged "none", nobody is admin.
+	Teams *teams.Config
 }
 
 // History bounds: earlier turns only, no tool results (J2-14 forbids storing them).
@@ -308,10 +313,20 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id auth.Identity
 				return
 			}
 			if stop := h.checkBudget(&t, tc); stop != "" {
+				if tc.Function.Name == "run_esql" {
+					t.failed++
+				}
 				end("", false, stop)
 				return
 			}
 			body, st, denial := h.execTool(ctx, id, dc, tc)
+			if tc.Function.Name == "run_esql" {
+				if st != nil {
+					t.ran++
+				} else {
+					t.failed++ // hook refusal, ES error or bad arguments
+				}
+			}
 			if st != nil {
 				t.record(st)
 				steps = append(steps, *st)

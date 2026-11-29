@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"proxy/internal/auth"
 	"proxy/internal/conv"
 	"proxy/internal/esql"
+	"proxy/internal/teams"
 )
 
 // ConversationsPath is the prefix of the conversation API.
@@ -123,13 +125,65 @@ func (h *Handler) persist(id auth.Identity, req request, resp response, lastDeni
 	}
 	err := h.Store.Append(ctx, id.Subject, req.ConversationID,
 		conv.Usage{Tools: t.tools, Docs: t.docs, Tokens: t.tokens},
-		conv.Message{Role: "user", Content: conv.Mask(req.Question)},
+		conv.Message{Role: "user", Content: conv.Mask(req.Question), Question: conv.Question(req.Question)},
 		conv.Message{Role: "assistant", Content: conv.Mask(answer), Esql: queries, Indices: indices,
-			Hook: hook, Model: h.ModelName, Tokens: t.tokens, Tools: t.tools, Docs: t.docs},
+			Hook: hook, Model: h.ModelName, Tokens: t.tokens, Tools: t.tools, Docs: t.docs,
+			Ran: t.ran, Failed: t.failed, Teams: h.teamNames(id)},
 	)
 	if err != nil {
 		log.Printf("conversations: store turn failed: %v", err)
 	}
+}
+
+// teamNames lists the caller's teams, or ["none"].
+func (h *Handler) teamNames(id auth.Identity) []string {
+	var out []string
+	for _, m := range h.memberships(id) {
+		if !slices.Contains(out, m.Team) {
+			out = append(out, m.Team)
+		}
+	}
+	if len(out) == 0 {
+		return []string{"none"}
+	}
+	return out
+}
+
+func (h *Handler) memberships(id auth.Identity) []teams.Membership {
+	if h.Teams == nil {
+		return nil
+	}
+	return h.Teams.Memberships(id.Groups)
+}
+
+// UsagePath is the admin usage report (J2-17).
+const UsagePath = "/_proxy/usage"
+
+// ServeUsage answers GET /_proxy/usage. Anyone without the admin level of at
+// least one team gets a 403 with no figure in the body.
+func (h *Handler) ServeUsage(w http.ResponseWriter, r *http.Request, id auth.Identity) {
+	w.Header().Set("X-elastic-product", "Elasticsearch")
+	if r.Method != http.MethodGet {
+		writeAny(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	if h == nil || !slices.ContainsFunc(h.memberships(id), func(m teams.Membership) bool { return m.Level == teams.Admin }) {
+		writeAny(w, http.StatusForbidden, map[string]string{"error": "admin only"})
+		return
+	}
+	if h.Store == nil {
+		writeAny(w, http.StatusServiceUnavailable, map[string]string{"error": "conversations not configured"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), loopTimeout)
+	defer cancel()
+	rep, err := h.Store.Usage(ctx)
+	if err != nil {
+		log.Printf("usage: aggregation failed: %v", err)
+		writeAny(w, http.StatusBadGateway, map[string]string{"error": "usage unavailable"})
+		return
+	}
+	writeAny(w, http.StatusOK, rep)
 }
 
 type convMessage struct {

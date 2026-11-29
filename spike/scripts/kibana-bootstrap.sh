@@ -109,6 +109,7 @@ put_kibana_role() {
 # Kibana objects (dashboards) in the space, not to the data itself.
 put_kibana_role equipe_a_viewer "equipe-a-*" read equipe-a
 put_kibana_role equipe_a_editor "equipe-a-*" all equipe-a
+put_kibana_role equipe_a_admin "equipe-a-*" all equipe-a
 put_kibana_role equipe_b_viewer "equipe-b-*" read equipe-b
 
 index_sample_doc() {
@@ -157,4 +158,4 @@ for team in equipe-a equipe-b; do
   echo "OK"
 done
 
-echo "Kibana bootstrap complete: equipe-a/equipe-b spaces, equipe_a_viewer/equipe_a_editor/equipe_b_viewer roles, test data and dashboard."
+echo "Kibana bootstrap complete: equipe-a/equipe-b spaces, equipe_a_viewer/equipe_a_editor/equipe_a_admin/equipe_b_viewer roles, test data and dashboard."

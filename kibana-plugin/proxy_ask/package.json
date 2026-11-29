@@ -1,0 +1,14 @@
+{
+  "name": "proxy_ask",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Kibana plugin: Ask page (assistant chat and admin usage) in front of the Proxy ELK /_proxy/* routes.",
+  "kibana": {
+    "version": "kibana"
+  },
+  "scripts": {
+    "build": "node ../../scripts/plugin_helpers build",
+    "test": "node ../../scripts/jest --config plugins/proxy_ask/jest.config.js"
+  }
+}
