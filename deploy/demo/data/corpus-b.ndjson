@@ -1,0 +1,10 @@
+{"@timestamp": "2026-01-15T08:00:00Z", "host": "web-b1", "country": "FR", "service": "login", "team": "equipe-b", "status": 200, "message": "request ok"}
+{"@timestamp": "2026-01-15T09:07:00Z", "host": "web-b2", "country": "US", "service": "login", "team": "equipe-b", "status": 500, "message": "request ok"}
+{"@timestamp": "2026-01-15T10:14:00Z", "host": "web-b1", "country": "FR", "service": "login", "team": "equipe-b", "status": 200, "message": "request ok"}
+{"@timestamp": "2026-01-15T11:21:00Z", "host": "web-b2", "country": "US", "service": "login", "team": "equipe-b", "status": 500, "message": "request ok"}
+{"@timestamp": "2026-01-15T12:28:00Z", "host": "web-b1", "country": "FR", "service": "login", "team": "equipe-b", "status": 200, "message": "request ok"}
+{"@timestamp": "2026-01-15T13:35:00Z", "host": "web-b2", "country": "US", "service": "login", "team": "equipe-b", "status": 500, "message": "request ok"}
+{"@timestamp": "2026-01-15T14:42:00Z", "host": "web-b1", "country": "FR", "service": "login", "team": "equipe-b", "status": 200, "message": "request ok"}
+{"@timestamp": "2026-01-15T15:49:00Z", "host": "web-b2", "country": "US", "service": "login", "team": "equipe-b", "status": 500, "message": "request ok"}
+{"@timestamp": "2026-01-15T16:56:00Z", "host": "web-b1", "country": "FR", "service": "login", "team": "equipe-b", "status": 200, "message": "request ok"}
+{"@timestamp": "2026-01-15T17:03:00Z", "host": "web-b2", "country": "US", "service": "login", "team": "equipe-b", "status": 500, "message": "request ok"}

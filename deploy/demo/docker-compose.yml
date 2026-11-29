@@ -107,6 +107,7 @@ services:
       - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
     volumes:
       - ./scripts/seed.sh:/usr/local/bin/seed.sh:ro
+      - ./data:/data:ro
     networks:
       - es
     depends_on:
