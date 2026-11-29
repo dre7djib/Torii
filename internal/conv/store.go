@@ -220,6 +220,21 @@ func (s *Store) Delete(ctx context.Context, user, id string) error {
 	})
 }
 
+// TruncateFrom removes user's messages of thread id stamped at or after ts
+// (an RFC 3339 message timestamp). Another user's thread is ErrNotFound.
+func (s *Store) TruncateFrom(ctx context.Context, user, id, ts string) error {
+	if _, err := s.Get(ctx, user, id); err != nil {
+		return err
+	}
+	return s.must(ctx, http.MethodPost, "/"+acl.ConversationsStream+"/_delete_by_query?refresh=true&conflicts=proceed", map[string]any{
+		"query": map[string]any{"bool": map[string]any{"filter": []any{
+			map[string]any{"term": map[string]string{"conversation_id": id}},
+			map[string]any{"term": map[string]string{"user": user}},
+			map[string]any{"range": map[string]any{"@timestamp": map[string]string{"gte": ts}}},
+		}}},
+	})
+}
+
 func newID() string {
 	b := make([]byte, 16)
 	rand.Read(b)

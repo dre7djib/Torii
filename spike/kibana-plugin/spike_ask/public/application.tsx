@@ -20,6 +20,30 @@ type Thread = { id: string; title: string; messages: Message[] };
 
 const DEFAULT_TITLE = 'New chat';
 
+function csvCell(v: unknown): string {
+  if (v === null || v === undefined) return '';
+  let s = typeof v === 'object' ? JSON.stringify(v) : String(v);
+  // Strings only: a negative number must stay a number. Apostrophe stops Excel running a formula.
+  if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export function toCsv(columns: Array<{ name: string }>, rows: unknown[][]): string {
+  return [columns.map((c) => c.name), ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+}
+
+function downloadCsv(q: Query) {
+  const blob = new Blob(['﻿', toCsv(q.columns ?? [], q.values ?? [])], {
+    type: 'text/csv;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'ask.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 // Threads live in Elasticsearch behind the proxy (J2-14). The page keeps only
 // what it shows: the list, and the messages of the thread that is open.
 type Action =
@@ -29,6 +53,7 @@ type Action =
   | { type: 'delete'; id: string }
   | { type: 'setMessages'; id: string; messages: Message[] }
   | { type: 'append'; id: string; message: Message }
+  | { type: 'truncate'; id: string; keep: number }
   | { type: 'patchLast'; id: string; patch: Partial<Message> | ((m: Message) => Partial<Message>) };
 
 export function threadsReducer(threads: Thread[], a: Action): Thread[] {
@@ -47,6 +72,8 @@ export function threadsReducer(threads: Thread[], a: Action): Thread[] {
       return threads.map((t) =>
         t.id === a.id ? { ...t, messages: [...t.messages, a.message] } : t
       );
+    case 'truncate':
+      return threads.map((t) => (t.id === a.id ? { ...t, messages: t.messages.slice(0, a.keep) } : t));
     case 'patchLast':
       return threads.map((t) => {
         if (t.id !== a.id || t.messages.length === 0) return t;
@@ -145,8 +172,17 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
 
   const stop = () => abortRef.current?.abort();
 
-  const send = async () => {
-    const text = question.trim();
+  // Editing the n-th question (0 = first): the proxy drops it and what follows once the new answer is ready.
+  const edit = async (t: Thread, at: number) => {
+    // shortcut: window.prompt, same as rename.
+    const text = window.prompt('Edit question', t.messages[at].content)?.trim();
+    if (!text) return;
+    const rank = t.messages.slice(0, at).filter((m) => m.role === 'user').length;
+    await send({ text, rank, at, thread: t });
+  };
+
+  const send = async (ed?: { text: string; rank: number; at: number; thread: Thread }) => {
+    const text = ed ? ed.text : question.trim();
     if (!text || asking) return;
     setAsking(true);
     setPageError('');
@@ -158,7 +194,19 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
       setAsking(false);
       return;
     }
-    if ((threads.find((t) => t.id === id)?.messages.length ?? 0) === 0) {
+    if (ed) {
+      // The title follows the first question unless it was renamed by hand.
+      if (ed.rank === 0 && ed.thread.title === ed.thread.messages[0].content.slice(0, 40)) {
+        const title = text.slice(0, 40);
+        http
+          .patch(`/api/spike_ask/conversations/${encodeURIComponent(id)}`, {
+            body: JSON.stringify({ title }),
+          })
+          .then(() => dispatch({ type: 'rename', id, title }))
+          .catch(fail);
+      }
+      dispatch({ type: 'truncate', id, keep: ed.at });
+    } else if ((threads.find((t) => t.id === id)?.messages.length ?? 0) === 0) {
       // The first question names the thread.
       const title = text.slice(0, 40);
       http
@@ -170,13 +218,15 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
     }
     dispatch({ type: 'append', id, message: { role: 'user', content: text } });
     dispatch({ type: 'append', id, message: { role: 'assistant', content: '', steps: [] } });
-    setQuestion('');
+    if (!ed) setQuestion('');
+    let ok = false;
+    let failure = '';
     const ac = new AbortController();
     abortRef.current = ac;
     try {
       const res = await http.fetch('/api/spike_ask/question', {
         method: 'POST',
-        body: JSON.stringify({ question: text, conversation_id: id }),
+        body: JSON.stringify({ question: text, conversation_id: id, edit_from: ed?.rank }),
         headers: { 'Content-Type': 'application/json' },
         asResponse: true,
         rawResponse: true,
@@ -202,6 +252,7 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
           } else if (name === 'step') {
             dispatch({ type: 'patchLast', id, patch: (m) => ({ steps: [...(m.steps ?? []), ev] }) });
           } else if (name === 'done') {
+            ok = !ev.error;
             dispatch({
               type: 'patchLast',
               id,
@@ -213,6 +264,7 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
               }),
             });
           } else if (name === 'error') {
+            failure = ev.error;
             dispatch({ type: 'patchLast', id, patch: { error: ev.error } });
           }
         }
@@ -220,6 +272,7 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
     } catch (err: unknown) {
       // Stop keeps the text already shown; only real failures show an error.
       if (!ac.signal.aborted) {
+        failure = err instanceof Error ? err.message : String(err);
         dispatch({
           type: 'patchLast',
           id,
@@ -229,6 +282,11 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
     } finally {
       setAsking(false);
       abortRef.current = null;
+      // Failed or stopped edit: the stored thread is unchanged, so show it again.
+      if (ed && !ok) {
+        await open(id);
+        if (failure) setPageError(failure);
+      }
     }
   };
 
@@ -286,6 +344,11 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
           {(active?.messages ?? []).map((m, i) => (
             <div key={i} style={{ margin: '8px 0' }}>
               <strong>{m.role === 'user' ? 'You' : 'Assistant'}</strong>
+              {m.role === 'user' && active && !asking && (
+                <button onClick={() => edit(active, i)} title="Edit">
+                  Edit
+                </button>
+              )}
               <p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{m.content}</p>
               {(m.steps ?? []).map((s, j) => (
                 <div key={j} style={{ fontSize: 12, color: '#69707d' }}>
@@ -298,6 +361,8 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
                   <pre style={{ whiteSpace: 'pre-wrap' }}>{q.esql}</pre>
                   {q.error && <pre style={{ color: 'crimson', whiteSpace: 'pre-wrap' }}>{q.error}</pre>}
                   {q.columns && q.columns.length > 0 && (
+                    <>
+                    <button onClick={() => downloadCsv(q)}>Download CSV</button>
                     <table border={1} cellPadding={4} style={{ borderCollapse: 'collapse' }}>
                       <thead>
                         <tr>
@@ -316,6 +381,7 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
                         ))}
                       </tbody>
                     </table>
+                    </>
                   )}
                 </details>
               ))}
@@ -333,7 +399,7 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
             {asking ? (
               <button onClick={stop}>Stop</button>
             ) : (
-              <button onClick={send} disabled={!question.trim()}>
+              <button onClick={() => send()} disabled={!question.trim()}>
                 Ask
               </button>
             )}

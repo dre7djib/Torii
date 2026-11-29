@@ -24,20 +24,49 @@ const ConversationsPath = "/_proxy/conversations"
 const maxReplay = 20
 
 // storedHistory loads question/answer pairs of one thread of this caller.
-func (h *Handler) storedHistory(ctx context.Context, id auth.Identity, convID string) ([]historyMsg, conv.Usage, int, string) {
+//
+// With edit set, only messages before that user question are returned, and
+// cutTS says where to cut once the new answer is ready.
+func (h *Handler) storedHistory(ctx context.Context, id auth.Identity, convID string, edit *int) (storedHist, conv.Usage, int, string) {
 	if h.Store == nil {
-		return nil, conv.Usage{}, http.StatusServiceUnavailable, "conversations not configured"
+		return storedHist{}, conv.Usage{}, http.StatusServiceUnavailable, "conversations not configured"
 	}
 	c, err := h.Store.Get(ctx, id.Subject, convID)
 	if err != nil {
 		if errors.Is(err, conv.ErrNotFound) {
-			return nil, conv.Usage{}, http.StatusNotFound, "conversation not found"
+			return storedHist{}, conv.Usage{}, http.StatusNotFound, "conversation not found"
 		}
-		return nil, conv.Usage{}, http.StatusBadGateway, "conversation lookup failed"
+		return storedHist{}, conv.Usage{}, http.StatusBadGateway, "conversation lookup failed"
 	}
-	msgs, err := h.Store.Messages(ctx, id.Subject, convID, maxHistory)
+	limit := maxHistory
+	if edit != nil {
+		limit = maxEditScan
+	}
+	msgs, err := h.Store.Messages(ctx, id.Subject, convID, limit)
 	if err != nil {
-		return nil, conv.Usage{}, http.StatusBadGateway, "conversation lookup failed"
+		return storedHist{}, conv.Usage{}, http.StatusBadGateway, "conversation lookup failed"
+	}
+	var out storedHist
+	if edit != nil {
+		at, n := -1, 0
+		for i, m := range msgs {
+			if m.Role != "user" {
+				continue
+			}
+			if n == *edit {
+				at = i
+				break
+			}
+			n++
+		}
+		if *edit < 0 || at < 0 {
+			return storedHist{}, conv.Usage{}, http.StatusBadRequest, "edit_from out of range"
+		}
+		out.cutTS = msgs[at].Timestamp
+		msgs = msgs[:at]
+		if len(msgs) > maxHistory {
+			msgs = msgs[len(msgs)-maxHistory:]
+		}
 	}
 	hist := make([]historyMsg, 0, len(msgs))
 	for _, m := range msgs {
@@ -45,7 +74,16 @@ func (h *Handler) storedHistory(ctx context.Context, id auth.Identity, convID st
 			hist = append(hist, historyMsg{Role: m.Role, Content: clip(m.Content, maxHistoryBytes)})
 		}
 	}
-	return hist, c.Usage, 0, ""
+	out.msgs = hist
+	return out, c.Usage, 0, ""
+}
+
+// maxEditScan bounds how many stored messages are scanned for the edited question.
+const maxEditScan = 1000
+
+type storedHist struct {
+	msgs  []historyMsg
+	cutTS string
 }
 
 // persist appends the finished turn. It runs after the answer is sent, on its
@@ -57,6 +95,18 @@ func (h *Handler) persist(id auth.Identity, req request, resp response, lastDeni
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+
+	// An edit replaces the old tail only once a real answer exists; a failed
+	// turn leaves the stored thread as it was.
+	if req.cutTS != "" {
+		if resp.Error != "" {
+			return
+		}
+		if err := h.Store.TruncateFrom(ctx, id.Subject, req.ConversationID, req.cutTS); err != nil {
+			log.Printf("conversations: edit truncate failed: %v", err)
+			return
+		}
+	}
 
 	var queries, indices []string
 	for _, st := range resp.Steps {
