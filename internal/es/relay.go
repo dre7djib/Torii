@@ -169,7 +169,7 @@ func (rl *relay) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if rl.cfg.Kerberos != nil {
 		w.Header().Set("WWW-Authenticate", "Negotiate")
 	}
-	if rl.isTokenRoute(r) || isAskRoute(r) || isConversationsRoute(r) {
+	if rl.isTokenRoute(r) || isAskRoute(r) || isConversationsRoute(r) || isUsageRoute(r) {
 		identityTokenError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
@@ -209,6 +209,10 @@ func (rl *relay) decideAndForward(w http.ResponseWriter, r *http.Request, id aut
 	}
 	if isConversationsRoute(r) {
 		rl.cfg.Ask.ServeConversations(w, r, id)
+		return
+	}
+	if isUsageRoute(r) {
+		rl.cfg.Ask.ServeUsage(w, r, id)
 		return
 	}
 	if r.URL.Path == selfAuthenticatePath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
@@ -315,6 +319,8 @@ func (rl *relay) isTokenRoute(r *http.Request) bool {
 func isConversationsRoute(r *http.Request) bool {
 	return r.URL.Path == ask.ConversationsPath || strings.HasPrefix(r.URL.Path, ask.ConversationsPath+"/")
 }
+
+func isUsageRoute(r *http.Request) bool { return r.URL.Path == ask.UsagePath }
 
 // touchesConversations is true when a passthrough request names the hidden
 // conversation storage in its path, or in the body of an ES|QL query.

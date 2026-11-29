@@ -91,7 +91,7 @@ services:
     environment:
       - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
     volumes:
-      - ../../spike/scripts/kibana-bootstrap.sh:/usr/local/bin/kibana-bootstrap.sh:ro
+      - ./scripts/kibana-bootstrap.sh:/usr/local/bin/kibana-bootstrap.sh:ro
     # Talks to elasticsearch (es) and to kibana (demo).
     networks:
       - es
@@ -117,7 +117,7 @@ services:
 
   kibana:
     build:
-      context: ../../spike
+      context: ../..
       dockerfile: kibana/Dockerfile
     depends_on:
       elasticsearch:
@@ -125,8 +125,6 @@ services:
       setup:
         condition: service_completed_successfully
       proxy:
-        condition: service_healthy
-      engine:
         condition: service_healthy
     environment:
       - SERVERNAME=kibana
@@ -136,6 +134,8 @@ services:
       - XPACK_SECURITY_ENCRYPTIONKEY=${KIBANA_ENCRYPTION_KEY}
       - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=${KIBANA_ENCRYPTION_KEY}
       - XPACK_REPORTING_ENCRYPTIONKEY=${KIBANA_ENCRYPTION_KEY}
+      # Kibana prefixes this route with the user's space (/s/<space>), so no space here.
+      - SERVER_DEFAULTROUTE=/app/proxyAsk
     mem_limit: 1g
     ports:
       - "127.0.0.1:5601:5601"

@@ -75,6 +75,12 @@ type Message struct {
 	Tokens         int      `json:"tokens,omitempty"`
 	Tools          int      `json:"tools,omitempty"`
 	Docs           int      `json:"docs,omitempty"`
+	// J2-17 usage fields: Question on the user message (masked, lower-cased,
+	// cut), Ran/Failed/Teams on the assistant message.
+	Question string   `json:"question,omitempty"`
+	Ran      int      `json:"ran,omitempty"`
+	Failed   int      `json:"failed,omitempty"`
+	Teams    []string `json:"teams,omitempty"`
 }
 
 func (s *Store) client() *http.Client {
@@ -157,6 +163,10 @@ func (s *Store) Ensure(ctx context.Context) error {
 		"tokens":          map[string]string{"type": "integer"},
 		"tools":           map[string]string{"type": "integer"},
 		"docs":            map[string]string{"type": "integer"},
+		"question":        map[string]string{"type": "keyword"},
+		"ran":             map[string]string{"type": "integer"},
+		"failed":          map[string]string{"type": "integer"},
+		"teams":           map[string]string{"type": "keyword"},
 	}}
 	if err := s.must(ctx, http.MethodPut, "/_index_template/"+acl.ConversationsStream, map[string]any{
 		"index_patterns": []string{acl.ConversationsStream},
@@ -175,6 +185,12 @@ func (s *Store) Ensure(ctx context.Context) error {
 	// The template only covers future backing indices; cover the existing ones too.
 	if err := s.must(ctx, http.MethodPut, "/"+acl.ConversationsStream+"/_settings", map[string]any{
 		"index.lifecycle.name": acl.ConversationsIndex,
+	}); err != nil {
+		return err
+	}
+	// A mapping PUT is additive: older backing indices gain the J2-17 fields.
+	if err := s.must(ctx, http.MethodPut, "/"+acl.ConversationsStream+"/_mapping", map[string]any{
+		"properties": msgMappings["properties"],
 	}); err != nil {
 		return err
 	}

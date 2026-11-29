@@ -84,6 +84,18 @@
       "credentials": [
         { "type": "password", "value": "carolpass", "temporary": false }
       ]
+    },
+    {
+      "username": "eve",
+      "enabled": true,
+      "email": "eve@example.org",
+      "firstName": "Eve",
+      "lastName": "Bernard",
+      "emailVerified": true,
+      "attributes": { "groups": ["equipe-a-admin"] },
+      "credentials": [
+        { "type": "password", "value": "evepass", "temporary": false }
+      ]
     }
   ]
 }

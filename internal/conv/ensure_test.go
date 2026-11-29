@@ -34,6 +34,9 @@ func TestEnsureRetention(t *testing.T) {
 	if got["PUT /proxy-conversations-messages/_settings"] == "" {
 		t.Fatal("existing data stream not covered")
 	}
+	if m := got["PUT /proxy-conversations-messages/_mapping"]; !strings.Contains(m, `"question"`) || !strings.Contains(m, `"teams"`) {
+		t.Fatalf("mapping: %s", m)
+	}
 	if sweep := got["POST /proxy-conversations/_delete_by_query"]; !strings.Contains(sweep, "now-7d") {
 		t.Fatalf("sweep: %s", sweep)
 	}

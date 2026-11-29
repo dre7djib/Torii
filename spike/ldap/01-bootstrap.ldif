@@ -21,7 +21,7 @@ dn: ou=groups,dc=example,dc=org
 objectClass: organizationalUnit
 ou: groups
 
-# Test users (alice viewer A, bob editor A, carol viewer B).
+# Test users (alice viewer A, bob editor A, carol viewer B, eve admin A).
 dn: uid=alice,ou=people,dc=example,dc=org
 objectClass: inetOrgPerson
 objectClass: organizationalPerson
@@ -51,6 +51,16 @@ cn: Carol Petit
 sn: Petit
 mail: carol@example.org
 userPassword: carolpass
+
+dn: uid=eve,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: person
+uid: eve
+cn: Eve Bernard
+sn: Bernard
+mail: eve@example.org
+userPassword: evepass
 
 # dave: present in LDAP only. No native ES user in es-bootstrap.sh —
 # Spike Users (plugin UI / POST /api/spike_ask/users) creates the shadow
@@ -89,6 +99,12 @@ objectClass: groupOfNames
 cn: equipe-a-editor
 description: Team A editors
 member: uid=bob,ou=people,dc=example,dc=org
+
+dn: cn=equipe-a-admin,ou=groups,dc=example,dc=org
+objectClass: groupOfNames
+cn: equipe-a-admin
+description: Team A admins
+member: uid=eve,ou=people,dc=example,dc=org
 
 dn: cn=equipe-b-viewer,ou=groups,dc=example,dc=org
 objectClass: groupOfNames

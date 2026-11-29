@@ -16,6 +16,7 @@ type Budget struct{ Turn, Conversation Caps }
 type tally struct {
 	tools, docs, tokens int
 	stats               bool // a STATS query already ran this turn
+	ran, failed         int  // run_esql executed / refused or errored (J2-17)
 	prev                conv.Usage
 }
 

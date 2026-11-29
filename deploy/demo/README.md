@@ -38,12 +38,16 @@ spike's old `gateway` (Track A) has been retired from this demo.
 | `engine`        | Verifies the signed token, separate process from the proxy    |
 | `openldap`      | Test directory (alice/bob/carol), plaintext LDAP 389 + LDAPS 636      |
 | `keycloak`      | Demo OIDC IdP, realm `demo` imported (client `proxy`, same users)     |
-| `kibana`        | Kibana 8.19 + spike_ask plugin (build `spike/kibana`)                 |
-| `kibana-setup`  | Per-team Kibana spaces/roles (reuses `spike/scripts/kibana-bootstrap.sh`) |
+| `kibana`        | Kibana 8.19 + plugin proxy_ask (build `kibana/Dockerfile`)          |
+| `kibana-setup`  | Per-team Kibana spaces/roles (`scripts/kibana-bootstrap.sh`, until J2-02 sync replaces it) |
 | `seed`          | Extra demo logs into `equipe-a/b-sample`                              |
 | `proxy`         | Product image: `/health`, `/metrics`, `/auth/*`, ES relay     |
 | `kdc`           | MIT KDC, realm `EXAMPLE.ORG`, generates the proxy's keytab on first boot |
 | `krb5-user`     | `kinit` + `curl --negotiate` client for the SPNEGO smoke test          |
+
+## Kibana plugin
+
+Kibana lands on the Ask page (`/app/proxyAsk`). The plugin lives in `kibana-plugin/proxy_ask`; the image is built from the repository root with `kibana/Dockerfile` (7 to 10 minutes the first time). The old `spikeAsk` URLs and bookmarks no longer exist. After each `setup` rerun, rerun `kibana-setup` (roles are recreated empty).
 
 ## LDAP TLS
 
@@ -57,8 +61,9 @@ both `/auth/ldap` and the ES relay's run_as checks. Plaintext port
 ## OIDC (Keycloak)
 
 The `demo` realm (`keycloak/realm-export.json`) defines the `proxy` client
-and users alice/bob/carol with a `groups` attribute (same group names as
-the spike LDIF: `equipe-a-viewer`, `equipe-a-editor`, `equipe-b-viewer`).
+and users alice/bob/carol/eve with a `groups` attribute (same group names as
+the spike LDIF: `equipe-a-viewer`, `equipe-a-editor`, `equipe-a-admin`, `equipe-b-viewer`).
+eve (`evepass`) is the team A admin.
 `groups` is a client protocol mapper, not a Keycloak scope: requesting it
 makes the authorization endpoint return `invalid_scope`. A second mapper
 writes the username into `sub`, so the session subject is `alice` (the

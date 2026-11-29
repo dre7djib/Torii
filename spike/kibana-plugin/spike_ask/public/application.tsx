@@ -84,6 +84,56 @@ export function threadsReducer(threads: Thread[], a: Action): Thread[] {
   }
 }
 
+type Usage = {
+  questions: Array<{ question: string; count: number }>;
+  queries: { ran: number; failed: number; rate: number };
+  tokens_by_team: Array<{ team: string; tokens: number }>;
+};
+
+// Admin usage (J2-17): frequent questions, failed-query rate, tokens per team.
+// The proxy answers 403 without any figure to a non-admin.
+const UsagePanel: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
+  const [usage, setUsage] = useState<Usage | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    http
+      .get<Usage>('/api/spike_ask/usage')
+      .then(setUsage)
+      .catch((err: { response?: { status?: number } }) =>
+        setError(err.response?.status === 403 ? 'Réservé aux admins' : 'Usage indisponible')
+      );
+  }, [http]);
+
+  if (error) return <p>{error}</p>;
+  if (!usage) return <p>Chargement…</p>;
+  return (
+    <div>
+      <h2>Questions fréquentes</h2>
+      <ol>
+        {usage.questions.map((q) => (
+          <li key={q.question}>
+            {q.question} — {q.count}
+          </li>
+        ))}
+      </ol>
+      <h2>Requêtes générées</h2>
+      <p>
+        {usage.queries.ran} exécutées, {usage.queries.failed} en échec (
+        {(usage.queries.rate * 100).toFixed(1)} %)
+      </p>
+      <h2>Tokens par équipe</h2>
+      <ul>
+        {usage.tokens_by_team.map((t) => (
+          <li key={t.team}>
+            {t.team} — {t.tokens}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+};
+
 // Ask page: threads in a sidebar, answers streamed from POST /api/spike_ask/question (SSE).
 const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -91,6 +141,7 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
   const [pageError, setPageError] = useState('');
+  const [view, setView] = useState<'chat' | 'usage'>('chat');
   const abortRef = useRef<AbortController | null>(null);
 
   const dispatch = (a: Action) => setThreads((ts) => threadsReducer(ts, a));
@@ -308,7 +359,16 @@ const SpikeAskApp: React.FC<{ http: CoreSetup['http'] }> = ({ http }) => {
   return (
     <div style={{ padding: 16 }}>
       <h1>Ask</h1>
-      <div style={{ display: 'flex', gap: 16 }}>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+        <button onClick={() => setView('chat')} disabled={view === 'chat'}>
+          Chat
+        </button>
+        <button onClick={() => setView('usage')} disabled={view === 'usage'}>
+          Usage
+        </button>
+      </div>
+      {view === 'usage' && <UsagePanel http={http} />}
+      <div style={{ display: view === 'chat' ? 'flex' : 'none', gap: 16 }}>
         <aside style={{ width: 220, flexShrink: 0 }}>
           <button onClick={() => create().catch(fail)} disabled={asking} style={{ width: '100%' }}>
             + New chat

@@ -12,7 +12,7 @@ elasticsearch:
   # — never a static .env value, so ${file:} rather than ${env:}.
   api_key: "${file:/secrets/es-api-key}"
   # run_as_user/run_as_password: service account created by
-  # es-bootstrap.sh (role proxy_runas, run_as alice/bob/carol).
+  # es-bootstrap.sh (role proxy_runas, run_as alice/bob/carol/eve).
   run_as_user: proxy_service
   run_as_password: "${env:ES_RUN_AS_PASSWORD}"
   # shadow_password: shared native password for alice/bob/carol on the ES side
@@ -59,6 +59,7 @@ teams:
     levels:
       viewer: [equipe-a-viewer]
       editor: [equipe-a-editor]
+      admin: [equipe-a-admin]
   - name: equipe-b
     space: equipe-b
     indices: [equipe-b-*]
