@@ -13,6 +13,7 @@ export function registerQuestionRoute(router: IRouter, deps: { logger: Logger })
         body: schema.object({
           question: schema.maybe(schema.string()),
           conversation_id: schema.maybe(schema.string()),
+          edit_from: schema.maybe(schema.number({ min: 0 })),
           history: schema.maybe(
             schema.arrayOf(
               schema.object({ role: schema.string(), content: schema.string() }),

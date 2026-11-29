@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"proxy/internal/acl"
 	"proxy/internal/audit"
@@ -82,9 +83,15 @@ func (cf *convFake) serve(w http.ResponseWriter, r *http.Request) {
 		cf.calls = append(cf.calls, "POST "+r.URL.Path+" "+string(b))
 		var f []any = body["query"].(map[string]any)["bool"].(map[string]any)["filter"].([]any)
 		id := f[0].(map[string]any)["term"].(map[string]any)["conversation_id"]
+		var from time.Time // zero: no range filter, drop the whole thread
+		if len(f) == 3 {
+			gte := f[2].(map[string]any)["range"].(map[string]any)["@timestamp"].(map[string]any)["gte"].(string)
+			from, _ = time.Parse(time.RFC3339Nano, gte)
+		}
 		kept := cf.msgs[:0]
 		for _, m := range cf.msgs {
-			if m["conversation_id"] != id {
+			ts, _ := time.Parse(time.RFC3339Nano, m["@timestamp"].(string))
+			if m["conversation_id"] != id || ts.Before(from) {
 				kept = append(kept, m)
 			}
 		}
@@ -329,5 +336,78 @@ func TestDeleteConversation(t *testing.T) {
 	}
 	if auditBuf.String() != auditBefore {
 		t.Fatalf("delete touched the audit: %q", auditBuf.String())
+	}
+}
+
+// threadContents lists the stored message texts of one thread, oldest first.
+func (cf *convFake) threadContents(id string) []string {
+	cf.mu.Lock()
+	defer cf.mu.Unlock()
+	var out []string
+	for _, m := range cf.msgs {
+		if m["conversation_id"] == id {
+			out = append(out, m["content"].(string))
+		}
+	}
+	return out
+}
+
+func TestEditReplacesQuestionAndTail(t *testing.T) {
+	f := newFakes(t, answer("A1"), answer("A2"), answer("A2b"))
+	cf, store := newConvFake(t)
+	f.h.Store = store
+	_, c := f.api("POST", ConversationsPath, `{}`, "alice")
+	id := c["id"].(string)
+	f.post(`{"question":"Q1","conversation_id":"` + id + `"}`)
+	time.Sleep(5 * time.Millisecond) // a turn's A is stamped +1ms; real turns take far longer
+	f.post(`{"question":"Q2","conversation_id":"` + id + `"}`)
+	if code, _ := f.post(`{"question":"Q2b","conversation_id":"` + id + `","edit_from":1}`); code != 200 {
+		t.Fatalf("edit status %d", code)
+	}
+	b := f.modelBody[2]
+	if !strings.Contains(b, "Q1") || !strings.Contains(b, "A1") || strings.Contains(b, `"Question: Q2"`) || strings.Contains(b, "A2\"") {
+		t.Fatalf("model must see only Q1 A1 before the edit: %s", b)
+	}
+	if got := strings.Join(cf.threadContents(id), "|"); got != "Q1|A1|Q2b|A2b" {
+		t.Fatalf("stored thread = %s", got)
+	}
+}
+
+func TestEditModelFailureKeepsThread(t *testing.T) {
+	f := newFakes(t, answer("A1"), answer("A2")) // third call: model 500
+	cf, store := newConvFake(t)
+	f.h.Store = store
+	_, c := f.api("POST", ConversationsPath, `{}`, "alice")
+	id := c["id"].(string)
+	f.post(`{"question":"Q1","conversation_id":"` + id + `"}`)
+	f.post(`{"question":"Q2","conversation_id":"` + id + `"}`)
+	if code, _ := f.post(`{"question":"Q2b","conversation_id":"` + id + `","edit_from":1}`); code == 200 {
+		t.Fatal("model failure must not be a 200")
+	}
+	if got := strings.Join(cf.threadContents(id), "|"); got != "Q1|A1|Q2|A2" {
+		t.Fatalf("thread changed on failure: %s", got)
+	}
+}
+
+func TestEditRankOutOfRangeAndOtherUser(t *testing.T) {
+	f := newFakes(t, answer("A1"), answer("never"))
+	cf, store := newConvFake(t)
+	f.h.Store = store
+	_, c := f.api("POST", ConversationsPath, `{}`, "alice")
+	id := c["id"].(string)
+	f.post(`{"question":"Q1","conversation_id":"` + id + `"}`)
+	if code, _ := f.postAs("alice", `{"question":"x","conversation_id":"`+id+`","edit_from":5}`); code != 400 {
+		t.Fatalf("out of range = %d, want 400", code)
+	}
+	if code, _ := f.postAs("bob", `{"question":"x","conversation_id":"`+id+`","edit_from":0}`); code != 404 {
+		t.Fatalf("other user = %d, want 404", code)
+	}
+	for _, call := range cf.calls {
+		if strings.Contains(call, "_delete_by_query") {
+			t.Fatalf("nothing may be deleted: %s", call)
+		}
+	}
+	if got := strings.Join(cf.threadContents(id), "|"); got != "Q1|A1" {
+		t.Fatalf("thread changed: %s", got)
 	}
 }

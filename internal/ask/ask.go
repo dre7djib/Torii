@@ -97,6 +97,11 @@ type request struct {
 	Question       string       `json:"question"`
 	History        []historyMsg `json:"history"`
 	ConversationID string       `json:"conversation_id"`
+	// EditFrom replaces the EditFrom-th user question of the stored thread
+	// (0 = first) and drops everything after it (J2-16).
+	EditFrom *int `json:"edit_from"`
+
+	cutTS string // timestamp of the edited question; "" when not editing
 }
 
 // sink writes either one JSON object or SSE events, depending on Accept.
@@ -230,13 +235,17 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id auth.Identity
 	var t tally
 	if req.ConversationID != "" {
 		// The stored thread replaces whatever history the browser sent.
-		hist, prev, code, msg := h.storedHistory(r.Context(), id, req.ConversationID)
+		hist, prev, code, msg := h.storedHistory(r.Context(), id, req.ConversationID, req.EditFrom)
 		if msg != "" {
 			writeJSON(w, code, response{Error: msg})
 			return
 		}
-		req.History = hist
+		req.History = hist.msgs
+		req.cutTS = hist.cutTS
 		t.prev = prev
+	} else if req.EditFrom != nil {
+		writeJSON(w, http.StatusBadRequest, response{Error: "edit_from needs conversation_id"})
+		return
 	}
 	if msg := checkHistory(req.History); msg != "" {
 		writeJSON(w, http.StatusBadRequest, response{Error: msg})
