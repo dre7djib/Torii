@@ -1,0 +1,5 @@
+{
+  "prefix": "proxyAsk",
+  "paths": { "proxyAsk": "." },
+  "translations": ["translations/fr-FR.json"]
+}
