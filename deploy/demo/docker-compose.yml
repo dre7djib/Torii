@@ -136,6 +136,8 @@ services:
       - XPACK_REPORTING_ENCRYPTIONKEY=${KIBANA_ENCRYPTION_KEY}
       # Kibana prefixes this route with the user's space (/s/<space>), so no space here.
       - SERVER_DEFAULTROUTE=/app/proxyAsk
+      # Plugin strings default to English; fr-FR comes from kibana-plugin/proxy_ask/translations.
+      - I18N_LOCALE=fr-FR
     mem_limit: 1g
     ports:
       - "127.0.0.1:5601:5601"

@@ -9,7 +9,7 @@ describe('UsagePanel', () => {
   it('403 shows one line and no figure', async () => {
     render(<UsagePanel api={api(() => Promise.reject({ response: { status: 403 } }))} />);
     await waitFor(() => expect(screen.getByTestId('proxyAskUsageError')).toBeTruthy());
-    expect(screen.getByText('Réservé aux admins')).toBeTruthy();
+    expect(screen.getByText('Admins only')).toBeTruthy();
     expect(screen.queryByTestId('proxyAskUsage')).toBeNull();
     expect(document.body.textContent).not.toMatch(/\d/);
   });

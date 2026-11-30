@@ -35,8 +35,10 @@ RUN corepack enable \
 # workaround: build as the non-root `node` user (already present in the
 # official `node:*-bookworm` image), which needs no `--allow-root` anywhere.
 # Plugin copied after the clone layer (cached); bootstrap is verified in this order.
-COPY kibana-plugin/proxy_ask /build/kibana/plugins/proxy_ask
+# chown the clone before the plugin copy so a plugin-only change does not
+# re-walk the whole Kibana tree (that step is tens of minutes on Docker Desktop).
 RUN chown -R node:node /build
+COPY --chown=node:node kibana-plugin/proxy_ask /build/kibana/plugins/proxy_ask
 USER node
 WORKDIR /build/kibana
 # pnpm kbn bootstrap installs the whole monorepo's dependencies (required:

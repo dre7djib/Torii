@@ -1,6 +1,6 @@
 {
   "name": "proxy_ask",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "private": true,
   "license": "Apache-2.0",
   "description": "Kibana plugin: Ask page (assistant chat and admin usage) in front of the Proxy ELK /_proxy/* routes.",

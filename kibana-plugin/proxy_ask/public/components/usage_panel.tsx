@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { i18n } from '@kbn/i18n';
 import {
   EuiBasicTable,
+  EuiButton,
   EuiCallOut,
   EuiFlexGroup,
   EuiFlexItem,
@@ -19,15 +20,17 @@ import type { Usage } from '../state/types';
 export const UsagePanel: React.FC<{ api: Api }> = ({ api }) => {
   const [usage, setUsage] = useState<Usage | null>(null);
   const [error, setError] = useState<{ forbidden: boolean } | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    setError(null);
     api
       .usage()
       .then(setUsage)
       .catch((err: { response?: { status?: number }; body?: { statusCode?: number } }) =>
         setError({ forbidden: (err.response?.status ?? err.body?.statusCode) === 403 })
       );
-  }, [api]);
+  }, [api, attempt]);
 
   if (error) {
     return (
@@ -37,10 +40,16 @@ export const UsagePanel: React.FC<{ api: Api }> = ({ api }) => {
         data-test-subj="proxyAskUsageError"
         title={
           error.forbidden
-            ? i18n.translate('proxyAsk.usage.forbidden', { defaultMessage: 'Réservé aux admins' })
-            : i18n.translate('proxyAsk.usage.unavailable', { defaultMessage: 'Usage indisponible' })
+            ? i18n.translate('proxyAsk.usage.forbidden', { defaultMessage: 'Admins only' })
+            : i18n.translate('proxyAsk.usage.unavailable', { defaultMessage: 'Usage unavailable' })
         }
-      />
+      >
+        {!error.forbidden && (
+          <EuiButton size="s" color="danger" iconType="refresh" onClick={() => setAttempt((n) => n + 1)}>
+            {i18n.translate('proxyAsk.usage.retry', { defaultMessage: 'Retry' })}
+          </EuiButton>
+        )}
+      </EuiCallOut>
     );
   }
   if (!usage) return <EuiLoadingSpinner size="l" />;
@@ -62,10 +71,11 @@ export const UsagePanel: React.FC<{ api: Api }> = ({ api }) => {
           i18n.translate('proxyAsk.usage.rate', { defaultMessage: 'Failure rate' })
         )}
       </EuiFlexGroup>
-      <EuiSpacer />
+      <EuiSpacer size="l" />
       <EuiTitle size="s">
         <h2>{i18n.translate('proxyAsk.usage.questions', { defaultMessage: 'Frequent questions' })}</h2>
       </EuiTitle>
+      <EuiSpacer size="s" />
       <EuiBasicTable
         items={usage.questions}
         columns={[
@@ -73,10 +83,11 @@ export const UsagePanel: React.FC<{ api: Api }> = ({ api }) => {
           { field: 'count', name: i18n.translate('proxyAsk.usage.count', { defaultMessage: 'Count' }), width: '100px' },
         ]}
       />
-      <EuiSpacer />
+      <EuiSpacer size="l" />
       <EuiTitle size="s">
         <h2>{i18n.translate('proxyAsk.usage.tokens', { defaultMessage: 'Tokens per team' })}</h2>
       </EuiTitle>
+      <EuiSpacer size="s" />
       <EuiBasicTable
         items={usage.tokens_by_team}
         columns={[

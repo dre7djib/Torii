@@ -1,12 +1,12 @@
 {
   "id": "proxyAsk",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "kibanaVersion": "kibana",
   "configPath": ["proxyAsk"],
   "server": true,
   "ui": true,
   "requiredPlugins": [],
-  "optionalPlugins": [],
+  "optionalPlugins": ["share"],
   "owner": {
     "name": "Proxy ELK"
   }

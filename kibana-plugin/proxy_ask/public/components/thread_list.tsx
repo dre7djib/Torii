@@ -29,10 +29,10 @@ export const ThreadList: React.FC<{
       <EuiButton fill fullWidth iconType="plus" onClick={onNew} isDisabled={asking} data-test-subj="proxyAskNewChat">
         {i18n.translate('proxyAsk.threads.new', { defaultMessage: 'New chat' })}
       </EuiButton>
-      <EuiSpacer size="s" />
+      <EuiSpacer size="m" />
       <EuiListGroup flush gutterSize="none">
         {threads.map((t) => (
-          <EuiFlexGroup key={t.id} gutterSize="none" alignItems="center" responsive={false}>
+          <EuiFlexGroup key={t.id} gutterSize="xs" alignItems="center" responsive={false}>
             <EuiFlexItem style={{ minWidth: 0 }}>
               <EuiListGroupItem
                 label={t.title}

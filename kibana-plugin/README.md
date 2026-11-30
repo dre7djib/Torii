@@ -9,6 +9,8 @@ The plugin only relays to the proxy's `/_proxy/*` routes **as the current user**
 - `server/routes/`: `conversations`, `question` (SSE, unbuffered, cut upstream on abort), `usage`; shared `proxy_call.ts`.
 - `public/`: EUI app (`EuiPageTemplate`, tabs Chat / Usage). Network only in `api.ts`; reducer in `state/threads.ts`; CSV in `lib/csv.ts`.
 - Usage returns 403 to non-admins: the panel shows one line, no figure.
+- Strings: English `defaultMessage`, French in `translations/fr-FR.json` (declared in `.i18nrc.json`); shown when Kibana runs with `i18n.locale: fr-FR`.
+- "Open in Discover" uses the optional `share` plugin's `DISCOVER_APP_LOCATOR`; no button without it.
 - No Kibana feature registered: roles from the sync give `read` or `all`.
 
 EUI and `@kbn/*` come from Kibana at runtime (checkout `v8.19.23`); re-check them on a 9.x move (TR-02).
