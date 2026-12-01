@@ -9,4 +9,6 @@ export const API = {
   conversation: (id: string) => `${BASE}/conversations/${encodeURIComponent(id)}`,
   question: `${BASE}/question`,
   usage: `${BASE}/usage`,
+  me: `${BASE}/me`,
+  query: `${BASE}/query`,
 };

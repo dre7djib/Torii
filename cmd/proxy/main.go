@@ -391,7 +391,11 @@ func buildMux(cfg *config.Config, policy func() *acl.Policy) (http.Handler, erro
 	mux.HandleFunc("/health", proxy.HandleHealth)
 	mux.HandleFunc("/healthz", proxy.HandleHealth)
 	mux.Handle("/metrics", proxy.MetricsHandler())
-	mux.HandleFunc("/auth/me", proxy.HandleMe(sessions, jwtVerifier))
+	teamsCfg, err := teams.Parse(cfg.Teams)
+	if err != nil {
+		return nil, err
+	}
+	mux.HandleFunc("/auth/me", proxy.HandleMe(sessions, jwtVerifier, teamsCfg))
 
 	if oidcActive {
 		provider, err := auth.Discover(context.Background(), auth.OIDCConfig{
@@ -513,10 +517,6 @@ func buildMux(cfg *config.Config, policy func() *acl.Policy) (http.Handler, erro
 	resolver := acl.NewESResolver(cfg.Elasticsearch.URL, cfg.Elasticsearch.APIKey)
 	enrich := &esql.EnrichClient{URL: cfg.Elasticsearch.URL, APIKey: cfg.Elasticsearch.APIKey}
 	accessLog := audit.New(os.Stdout, cfg.Mask)
-	teamsCfg, err := teams.Parse(cfg.Teams)
-	if err != nil {
-		return nil, err
-	}
 	mux.Handle("/", es.NewRelay(es.Config{
 		Ask: &ask.Handler{
 			Target: target, Policy: policy, Resolver: resolver, Enrich: enrich,

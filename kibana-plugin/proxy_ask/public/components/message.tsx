@@ -1,10 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { i18n } from '@kbn/i18n';
 import {
-  EuiButton,
   EuiButtonEmpty,
   EuiButtonIcon,
-  EuiCallOut,
   EuiCopy,
   EuiFlexGroup,
   EuiFlexItem,
@@ -14,9 +12,12 @@ import {
   EuiSpacer,
   EuiText,
 } from '@elastic/eui';
-import type { Message as Msg } from '../state/types';
+import type { Message as Msg, Query, TimeRange } from '../state/types';
 import type { DiscoverHref } from '../application';
+import { describeRange } from '../lib/range';
+import { ErrorCallout } from './error_callout';
 import { QueryBlock } from './query_block';
+import { buildTimeline, Timeline } from './timeline';
 
 export const Message: React.FC<{
   message: Msg;
@@ -24,7 +25,15 @@ export const Message: React.FC<{
   onRetry?: () => void;
   loading?: boolean;
   discoverHref?: DiscoverHref;
-}> = ({ message: m, onEdit, onRetry, loading, discoverHref }) => (
+  onNewChat?: () => void;
+  onShowScope?: () => void;
+  onRunQuery?: (esql: string, range?: TimeRange) => Promise<Query>;
+}> = ({ message: m, onEdit, onRetry, loading, discoverHref, onNewChat, onShowScope, onRunQuery }) => {
+  // esql_error: the failed query has no result block of its own, so "Edit the query" opens one.
+  const [editFailed, setEditFailed] = useState(false);
+  const rangeText = loading ? undefined : describeRange(m);
+  const run = onRunQuery && ((esql: string) => onRunQuery(esql, m.range));
+  return (
   <EuiPanel hasShadow={false} hasBorder color={m.role === 'user' ? 'subdued' : 'plain'} paddingSize="m">
     {/* Header row: author on the left, actions on the right. */}
     <EuiFlexGroup gutterSize="s" alignItems="center" justifyContent="spaceBetween" responsive={false}>
@@ -76,29 +85,60 @@ export const Message: React.FC<{
         </EuiText>
       )}
     </div>
-    {(m.steps ?? []).length > 0 && <EuiSpacer size="s" />}
-    {(m.steps ?? []).map((s, j) => (
-      <EuiText key={j} size="xs" color="subdued">
-        {s.esql ? `ES|QL: ${s.esql}` : `schema: ${s.index}`}
-      </EuiText>
-    ))}
+    {m.role === 'assistant' && (loading || (m.steps ?? []).length > 0) && (
+      <>
+        <EuiSpacer size="s" />
+        <Timeline
+          items={buildTimeline({
+            steps: m.steps ?? [],
+            loading: !!loading,
+            hasContent: !!m.content,
+            error: m.error,
+            errorCode: m.errorCode,
+          })}
+        />
+      </>
+    )}
+    {rangeText && (
+      <>
+        <EuiSpacer size="s" />
+        <EuiText size="xs" color="subdued" data-test-subj="proxyAskRange">
+          {i18n.translate('proxyAsk.message.range', { defaultMessage: 'Time range: {range}', values: { range: rangeText } })}
+        </EuiText>
+      </>
+    )}
     {(m.queries ?? []).map((q, j) => (
       <React.Fragment key={j}>
         <EuiSpacer size="s" />
-        <QueryBlock query={q} index={j} discoverHref={discoverHref} />
+        <QueryBlock query={q} index={j} discoverHref={discoverHref} range={m.range} onRun={run} />
       </React.Fragment>
     ))}
     {m.error && (
       <>
         <EuiSpacer size="s" />
-        <EuiCallOut color="danger" size="s" title={m.error}>
-          {onRetry && (
-            <EuiButton size="s" color="danger" iconType="refresh" onClick={onRetry} data-test-subj="proxyAskRetry">
-              {i18n.translate('proxyAsk.message.retry', { defaultMessage: 'Retry' })}
-            </EuiButton>
-          )}
-        </EuiCallOut>
+        <ErrorCallout
+          message={m.error}
+          code={m.errorCode}
+          onRetry={onRetry}
+          onNewChat={onNewChat}
+          onShowScope={onShowScope}
+          onEditQuery={m.errorQuery && run ? () => setEditFailed(true) : undefined}
+        />
+      </>
+    )}
+    {editFailed && m.errorQuery && run && (
+      <>
+        <EuiSpacer size="s" />
+        <QueryBlock
+          query={{ esql: m.errorQuery }}
+          index={(m.queries ?? []).length}
+          discoverHref={discoverHref}
+          range={m.range}
+          onRun={run}
+          startEditing
+        />
       </>
     )}
   </EuiPanel>
-);
+  );
+};

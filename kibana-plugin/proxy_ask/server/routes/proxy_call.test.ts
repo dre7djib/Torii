@@ -16,6 +16,22 @@ it('relays as the current user, never the internal user', async () => {
   expect(m.response.ok).toHaveBeenCalledWith({ body: { a: 1 } });
 });
 
+it('relays the proxy error text and code only on request', async () => {
+  const err = { statusCode: 403, body: { error: 'access denied', code: 'acl_denied' } };
+  const m = mk(jest.fn().mockRejectedValue(err));
+  await proxyCall(m.context as any, m.response as any, m.logger as any, 'POST', '/_proxy/query', {
+    fallback: 'f',
+    relayError: true,
+  });
+  expect(m.response.customError).toHaveBeenCalledWith({
+    statusCode: 403,
+    body: { message: 'access denied', attributes: { code: 'acl_denied' } },
+  });
+  const m2 = mk(jest.fn().mockRejectedValue(err));
+  await proxyCall(m2.context as any, m2.response as any, m2.logger as any, 'POST', '/_proxy/query', { fallback: 'f' });
+  expect(m2.response.customError).toHaveBeenCalledWith({ statusCode: 403, body: { message: 'f' } });
+});
+
 it('maps upstream status to a message', async () => {
   const m = mk(jest.fn().mockRejectedValue({ statusCode: 403 }));
   await proxyCall(m.context as any, m.response as any, m.logger as any, 'GET', '/_proxy/usage', {

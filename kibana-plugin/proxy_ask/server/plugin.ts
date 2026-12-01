@@ -1,5 +1,7 @@
 import type { CoreSetup, Logger, Plugin, PluginInitializerContext } from '@kbn/core/server';
 import { registerConversationsRoutes } from './routes/conversations';
+import { registerMeRoute } from './routes/me';
+import { registerQueryRoute } from './routes/query';
 import { registerQuestionRoute } from './routes/question';
 import { registerUsageRoute } from './routes/usage';
 
@@ -17,6 +19,8 @@ export class ProxyAskPlugin implements Plugin<Record<string, never>, Record<stri
     registerConversationsRoutes(router, deps);
     registerQuestionRoute(router, deps);
     registerUsageRoute(router, deps);
+    registerMeRoute(router, deps);
+    registerQueryRoute(router, deps);
     return {};
   }
 

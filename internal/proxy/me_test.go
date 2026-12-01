@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"proxy/internal/auth"
+	"proxy/internal/teams"
 )
 
 // newTestJWT runs a throwaway JWKS endpoint and returns a JWT verifier plus
@@ -87,7 +88,7 @@ func TestHandleMeWithValidSession(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
-	HandleMe(sessions, nil)(rec, req)
+	HandleMe(sessions, nil, nil)(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
@@ -105,7 +106,7 @@ func TestHandleMeWithoutCookie(t *testing.T) {
 	sessions := auth.NewSessions(auth.SessionConfig{Secret: []byte("0123456789abcdef0123456789abcdef")})
 	req := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
 	rec := httptest.NewRecorder()
-	HandleMe(sessions, nil)(rec, req)
+	HandleMe(sessions, nil, nil)(rec, req)
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d", rec.Code)
@@ -115,7 +116,7 @@ func TestHandleMeWithoutCookie(t *testing.T) {
 func TestHandleMeNilSessionsAlwaysUnauthorized(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
 	rec := httptest.NewRecorder()
-	HandleMe(nil, nil)(rec, req)
+	HandleMe(nil, nil, nil)(rec, req)
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d", rec.Code)
@@ -132,7 +133,7 @@ func TestHandleMeWithValidBearer(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
-	HandleMe(nil, jwt)(rec, req)
+	HandleMe(nil, jwt, nil)(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
@@ -156,7 +157,7 @@ func TestHandleMeWithExpiredBearer(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
-	HandleMe(nil, jwt)(rec, req)
+	HandleMe(nil, jwt, nil)(rec, req)
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d", rec.Code)
@@ -166,9 +167,41 @@ func TestHandleMeWithExpiredBearer(t *testing.T) {
 func TestHandleMeWithMissingBearer(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
 	rec := httptest.NewRecorder()
-	HandleMe(nil, nil)(rec, req)
+	HandleMe(nil, nil, nil)(rec, req)
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d", rec.Code)
+	}
+}
+
+func TestHandleMeReportsTeamsAndIndices(t *testing.T) {
+	tc, err := teams.Parse([]teams.Team{
+		{Name: "equipe-a", Space: "a", Indices: []string{"equipe-a-*"}, Levels: map[string][]string{"viewer": {"ga"}}},
+		{Name: "equipe-b", Space: "b", Indices: []string{"equipe-b-*"}, Levels: map[string][]string{"viewer": {"gb"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwt, sign := newTestJWT(t)
+	call := func(groups ...string) meResponse {
+		token := sign(map[string]any{
+			"iss": "https://idp.example", "sub": "u", "aud": "proxy-m2m",
+			"exp": time.Now().Add(time.Hour).Unix(), "groups": groups,
+		})
+		req := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		HandleMe(nil, jwt, tc)(rec, req)
+		var got meResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := call("ga"); len(got.Teams) != 1 || got.Indices[0] != "equipe-a-*" || len(got.Indices) != 1 {
+		t.Fatalf("equipe-a user: %+v", got)
+	}
+	if got := call("ga", "gb"); len(got.Teams) != 2 || len(got.Indices) != 2 {
+		t.Fatalf("two-team user: %+v", got)
 	}
 }

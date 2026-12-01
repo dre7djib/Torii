@@ -30,6 +30,14 @@ func IsESQL(reqPath string) bool {
 	return esqlPaths[path.Clean(reqPath)]
 }
 
+// IsESQLAsyncID reports GET/DELETE /_query/async/<id>. Discover polls this
+// after POST /_query/async. The id is not an index; Elasticsearch only
+// returns it to the same run-as user who submitted the query.
+func IsESQLAsyncID(reqPath string) bool {
+	rest, ok := strings.CutPrefix(path.Clean(reqPath), "/_query/async/")
+	return ok && rest != "" && !strings.Contains(rest, "/")
+}
+
 // Classify derives the Action an upstream Elasticsearch request
 // represents from its HTTP method and path. Only ActionRead can
 // ever be granted by a rule (Parse rejects any other action in YAML), so

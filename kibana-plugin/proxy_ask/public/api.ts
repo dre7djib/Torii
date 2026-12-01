@@ -1,9 +1,15 @@
 import type { HttpSetup } from '@kbn/core/public';
 import { API } from '../common';
-import type { Message, Query, ThreadHead, Usage } from './state/types';
+import type { Me, Message, Query, ThreadHead, TimeRange, Usage } from './state/types';
 
 export type StoredMessage = { role: Message['role']; content: string; steps?: Query[] };
-export type QuestionBody = { question: string; conversation_id: string; edit_from?: number };
+export type QuestionBody = {
+  question: string;
+  conversation_id: string;
+  edit_from?: number;
+  from?: string;
+  to?: string;
+};
 
 // The only place that talks to the network.
 export function createApi(http: HttpSetup) {
@@ -15,6 +21,10 @@ export function createApi(http: HttpSetup) {
     rename: (id: string, title: string) =>
       http.patch(API.conversation(id), { body: json({ title }) }),
     remove: (id: string) => http.delete(API.conversation(id)),
+    me: () => http.get<Me>(API.me),
+    // Hand-edited ES|QL, run by the proxy under the caller's ACL (never from the browser to Elasticsearch).
+    runQuery: (esql: string, range?: TimeRange) =>
+      http.post<Query>(API.query, { body: json({ esql, from: range?.from, to: range?.to }) }),
     usage: () => http.get<Usage>(API.usage),
     // Raw SSE response; abort through `signal`.
     ask: (body: QuestionBody, signal: AbortSignal) =>

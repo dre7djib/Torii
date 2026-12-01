@@ -11,6 +11,29 @@ type Caps struct{ ToolCalls, Documents, Tokens int }
 // Budget caps a turn and a whole conversation (J2-13).
 type Budget struct{ Turn, Conversation Caps }
 
+// Budget stops: the message the user reads and the stable code behind it.
+const (
+	stopToolsTurn  = "stopped: turn tool-call budget exceeded"
+	stopToolsConv  = "stopped: conversation tool-call budget exceeded"
+	stopTokensTurn = "stopped: turn token budget exceeded"
+	stopTokensConv = "stopped: conversation token budget exceeded"
+	stopAggregate  = "stopped: aggregate with STATS before reading rows"
+	stopNeedsLimit = "stopped: raw query needs a LIMIT"
+	stopDocsTurn   = "stopped: document budget exceeded"
+	stopDocsConv   = "stopped: conversation document budget exceeded"
+)
+
+var stopCodes = map[string]string{
+	stopToolsTurn:  "budget_tool_calls_turn",
+	stopToolsConv:  "budget_tool_calls_conversation",
+	stopTokensTurn: "budget_tokens_turn",
+	stopTokensConv: "budget_tokens_conversation",
+	stopAggregate:  "budget_aggregate_first",
+	stopNeedsLimit: "budget_limit_required",
+	stopDocsTurn:   "budget_documents_turn",
+	stopDocsConv:   "budget_documents_conversation",
+}
+
 // tally is what this request has spent, on top of what the conversation
 // had spent before it (prev).
 type tally struct {
@@ -53,13 +76,13 @@ func (h *Handler) checkBudget(t *tally, tc toolCall) string {
 	}
 	switch {
 	case over(t.tools, b.Turn.ToolCalls):
-		return "stopped: turn tool-call budget exceeded"
+		return stopToolsTurn
 	case over(t.prev.Tools+t.tools, b.Conversation.ToolCalls):
-		return "stopped: conversation tool-call budget exceeded"
+		return stopToolsConv
 	case over(t.tokens, b.Turn.Tokens):
-		return "stopped: turn token budget exceeded"
+		return stopTokensTurn
 	case over(t.prev.Tokens+t.tokens, b.Conversation.Tokens):
-		return "stopped: conversation token budget exceeded"
+		return stopTokensConv
 	}
 	if tc.Function.Name == "run_esql" {
 		if msg := h.checkRows(t, tc.Function.Arguments); msg != "" {
@@ -80,14 +103,17 @@ func (h *Handler) checkRows(t *tally, args string) string {
 		return "" // uncertain: the ACL denies it; STATS reads no documents
 	}
 	if !t.stats {
-		return "stopped: aggregate with STATS before reading rows"
+		return stopAggregate
 	}
 	if p.Limit < 0 {
-		return "stopped: raw query needs a LIMIT"
+		return stopNeedsLimit
 	}
 	b := h.Budget
 	if r := room(t.docs, b.Turn.Documents, t.prev.Docs+t.docs, b.Conversation.Documents); r >= 0 && p.Limit > r {
-		return "stopped: document budget exceeded"
+		if c := b.Conversation.Documents; c > 0 && p.Limit > c-(t.prev.Docs+t.docs) {
+			return stopDocsConv
+		}
+		return stopDocsTurn
 	}
 	return ""
 }

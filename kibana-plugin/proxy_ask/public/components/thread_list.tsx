@@ -4,14 +4,77 @@ import {
   EuiButton,
   EuiButtonIcon,
   EuiConfirmModal,
+  EuiContextMenuItem,
+  EuiContextMenuPanel,
   EuiFlexGroup,
   EuiFlexItem,
   EuiListGroup,
   EuiListGroupItem,
+  EuiPopover,
   EuiSpacer,
 } from '@elastic/eui';
 import type { Thread } from '../state/types';
 import { TextModal } from './text_modal';
+
+// Row menu. Rename waits for the answer in progress; delete is only refused for the
+// conversation being answered (another one can be deleted meanwhile).
+const RowMenu: React.FC<{
+  thread: Thread;
+  renameDisabled: boolean;
+  deleteDisabled: boolean;
+  onRename: () => void;
+  onDelete: () => void;
+}> = ({ thread, renameDisabled, deleteDisabled, onRename, onDelete }) => {
+  const [open, setOpen] = useState(false);
+  const pick = (fn: () => void) => () => {
+    setOpen(false);
+    fn();
+  };
+  return (
+    <EuiPopover
+      isOpen={open}
+      closePopover={() => setOpen(false)}
+      panelPaddingSize="none"
+      anchorPosition="downRight"
+      button={
+        <EuiButtonIcon
+          iconType="boxesHorizontal"
+          aria-label={i18n.translate('proxyAsk.threads.menu', {
+            defaultMessage: 'Actions for {title}',
+            values: { title: thread.title },
+          })}
+          onClick={() => setOpen((o) => !o)}
+          data-test-subj="proxyAskThreadMenu"
+        />
+      }
+    >
+      <EuiContextMenuPanel
+        items={[
+          <EuiContextMenuItem
+            key="rename"
+            icon="pencil"
+            disabled={renameDisabled}
+            onClick={pick(onRename)}
+            data-test-subj="proxyAskThreadRename"
+          >
+            {i18n.translate('proxyAsk.threads.rename', { defaultMessage: 'Rename' })}
+          </EuiContextMenuItem>,
+          <EuiContextMenuItem
+            key="delete"
+            icon="trash"
+            disabled={deleteDisabled}
+            onClick={pick(onDelete)}
+            data-test-subj="proxyAskThreadDelete"
+          >
+            <span style={deleteDisabled ? undefined : { color: 'var(--euiColorDanger)' }}>
+              {i18n.translate('proxyAsk.threads.delete', { defaultMessage: 'Delete' })}
+            </span>
+          </EuiContextMenuItem>,
+        ]}
+      />
+    </EuiPopover>
+  );
+};
 
 export const ThreadList: React.FC<{
   threads: Thread[];
@@ -45,19 +108,12 @@ export const ThreadList: React.FC<{
               />
             </EuiFlexItem>
             <EuiFlexItem grow={false}>
-              <EuiButtonIcon
-                iconType="pencil"
-                isDisabled={asking}
-                aria-label={i18n.translate('proxyAsk.threads.rename', { defaultMessage: 'Rename' })}
-                onClick={() => setRenaming(t)}
-              />
-            </EuiFlexItem>
-            <EuiFlexItem grow={false}>
-              <EuiButtonIcon
-                iconType="trash"
-                color="danger"
-                aria-label={i18n.translate('proxyAsk.threads.delete', { defaultMessage: 'Delete' })}
-                onClick={() => setDeleting(t)}
+              <RowMenu
+                thread={t}
+                renameDisabled={asking}
+                deleteDisabled={asking && t.id === activeId}
+                onRename={() => setRenaming(t)}
+                onDelete={() => setDeleting(t)}
               />
             </EuiFlexItem>
           </EuiFlexGroup>
