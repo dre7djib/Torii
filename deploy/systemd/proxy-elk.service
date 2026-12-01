@@ -1,5 +1,5 @@
 [Unit]
-Description=Proxy ELK
+Description=Torii
 After=network-online.target
 Wants=network-online.target
 

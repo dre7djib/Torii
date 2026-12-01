@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Proxy ELK — Documentation</title>
+  <title>Torii — Documentation</title>
   <style>
     :root {
       --bg: #0f1419;
@@ -333,7 +333,7 @@
 <body>
   <div class="layout">
     <aside>
-      <a class="brand" href="#top">Proxy ELK</a>
+      <a class="brand" href="#top">Torii</a>
       <div class="brand-sub">Documentation wiki</div>
       <p class="toc-mobile"><a href="#contents">Contents ↓</a></p>
       <nav id="contents" aria-label="Contents">
@@ -373,7 +373,7 @@
     </aside>
 
     <main id="top">
-      <h1>Proxy ELK</h1>
+      <h1>Torii</h1>
       <p class="lead">
         Authentication and authorization proxy in front of a self-hosted
         Elasticsearch, with an AI assistant in Kibana through a minimal
@@ -476,7 +476,7 @@
       <div class="flow"><span class="hl">Client / Kibana</span>
         │
         ▼
-   ┌──────────────── Proxy ELK (:8080) ────────────────┐
+   ┌──────────────── Torii (:8080) ──────────────────┐
    │  /health  /metrics          (no auth)             │
    │  /auth/*  login OIDC|LDAP|Kerberos|JWT            │
    │  /*       ES relay → identity → ACL → run_as      │
@@ -880,18 +880,18 @@
         config: mount the YAML read-only, pass secrets as environment
         variables. Non-root user (uid 65532).
       </p>
-<pre><code>docker build -t proxy-elk .
+<pre><code>docker build -t torii .
 docker run --rm -p 8080:8080 \
   -e SESSION_SECRET=... -e ES_API_KEY=... \
   -e ES_RUN_AS_PASSWORD=... -e ES_SHADOW_PASSWORD=... \
   -v "$PWD/configs/my-proxy.yaml:/etc/proxy/proxy.yaml:ro" \
-  proxy-elk
+  torii
 curl -sf localhost:8080/health
 curl -sf localhost:8080/metrics | head</code></pre>
 
       <h3>Binary + systemd</h3>
       <p>
-        Releases: <code>proxy-elk_&lt;version&gt;_linux_{amd64,arm64}.tar.gz</code>
+        Releases: <code>torii_&lt;version&gt;_linux_{amd64,arm64}.tar.gz</code>
         archives + <code>SHA256SUMS</code> (binary, unit, example YAML,
         <code>install.sh</code>).
       </p>
@@ -910,8 +910,8 @@ systemctl enable --now proxy-elk</code></pre>
 
       <h3>Building the archives locally</h3>
 <pre><code>VERSION=v1.2.3 make release
-# → dist/proxy-elk_v1.2.3_linux_amd64.tar.gz
-# → dist/proxy-elk_v1.2.3_linux_arm64.tar.gz
+# → dist/torii_v1.2.3_linux_amd64.tar.gz
+# → dist/torii_v1.2.3_linux_arm64.tar.gz
 # → dist/SHA256SUMS</code></pre>
 
       <!-- ========== DEMO ========== -->
@@ -1018,7 +1018,7 @@ proxy -config ... -sync [-dry-run]   # Kibana spaces and roles per team</code></
 
       <footer>
         HTML documentation published with GitHub Pages from the
-        <code>proxy-elk</code> repository (<code>docs/wiki</code>).
+        <code>torii</code> repository (<code>docs/wiki</code>).
         Sources of truth: <code>README.md</code>,
         <code>configs/proxy.example.yaml</code>,
         <code>deploy/demo/README.md</code>, <code>SECURITY.md</code>.
