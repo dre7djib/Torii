@@ -24,6 +24,33 @@ Some of Elasticsearch's security features (LDAP and Active Directory, SSO, audit
 
 Target versions: Elasticsearch and Kibana 8.19. A 9.x version will be added afterwards.
 
+## Releases & supported versions
+
+Project versions follow [SemVer](https://semver.org/) and are independent of Elastic's. Pushing a tag `vX.Y.Z` builds everything; the list of supported Kibana versions lives in [`kibana-versions.json`](kibana-versions.json).
+
+| Kibana | Plugin zip |
+| --- | --- |
+| 8.19.23 | `proxy-elk-kibana-<version>_kbn8.19.23.zip` |
+
+Kibana only loads a plugin built for its **exact** version (patch included), so there is one zip per Kibana version. When Elastic ships a new patch, run the *Release* workflow manually with `kibana_version` to add a zip to an existing release.
+
+**Proxy binary (no Docker).** Download `proxy-elk_<version>_<os>_<arch>` (`tar.gz`, `zip` on Windows; linux/macOS amd64+arm64, windows amd64) from the [Releases](https://github.com/dre7djib/proxy-elk/releases) page, check it against `checksums.txt` (SHA-256), and unpack. Linux archives include `systemd/install.sh` (see `deploy/systemd`).
+
+**Kibana plugin zip.** On an existing Kibana of the matching version, then restart it:
+
+```bash
+bin/kibana-plugin install file:///path/to/proxy-elk-kibana-<version>_kbn<kibanaVersion>.zip
+```
+
+**Docker images** (linux/amd64, linux/arm64):
+
+| Image | Tags |
+| --- | --- |
+| `dre7djib/proxy-elk` | `X.Y.Z`, `X.Y`, `latest` |
+| `dre7djib/proxy-elk-kibana` | `X.Y.Z-<kibanaVersion>`, `X.Y-<kibanaVersion>`, `latest-<kibanaVersion>` |
+
+Pre-releases (`vX.Y.Z-rc1`) get no `X.Y` or `latest` tag.
+
 ## Running the proxy image
 
 The proxy ships as a Docker image (no demo compose, no Kibana image). Config stays 100% file-based: mount your YAML read-only and pass secrets (`${env:...}` refs in the YAML) as environment variables.
