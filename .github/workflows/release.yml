@@ -133,7 +133,7 @@ jobs:
       - name: Name the zip
         run: |
           mkdir -p dist
-          zip=dist/proxy-elk-kibana-${TAG#v}_kbn${KBN}.zip
+          zip=dist/torii-kibana-${TAG#v}_kbn${KBN}.zip
           cp kibana-src/plugins/proxy_ask/build/*.zip "$zip"
           echo "ZIP=$zip" >> "$GITHUB_ENV"
       - name: Attach to the release
@@ -149,7 +149,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: dre7djib/proxy-elk-kibana
+          images: dre7djib/torii-kibana
           flavor: |
             latest=false
             suffix=-${{ matrix.kibana }}
