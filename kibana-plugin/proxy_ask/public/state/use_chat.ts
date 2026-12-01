@@ -3,9 +3,25 @@ import { i18n } from '@kbn/i18n';
 import type { Api } from '../api';
 import { threadsReducer } from './threads';
 import { readSse } from './sse';
-import type { Thread } from './types';
+import type { Step, Thread, TimeRange } from './types';
 
 const TITLE_LEN = 40;
+
+// `step` (esql) arrives after the run, `exec` before and after it: merge them into one entry.
+export function addStep(steps: Step[], ev: Step): Step[] {
+  if (ev.esql && steps.some((s) => s.esql === ev.esql)) return steps;
+  return [...steps, ev.esql ? { ...ev, state: 'done' } : ev];
+}
+
+export function applyExec(
+  steps: Step[],
+  ev: { phase: 'start' | 'end'; esql?: string; ok?: boolean }
+): Step[] {
+  if (ev.phase === 'start') return [...steps, { esql: ev.esql, state: 'running' }];
+  const at = steps.map((s) => s.state).lastIndexOf('running');
+  if (at < 0) return steps;
+  return steps.map((s, i) => (i === at ? { ...s, state: ev.ok ? 'done' : 'failed' } : s));
+}
 
 // Chat behaviour: first message names the thread, an edit truncates after the new answer,
 // a failure reloads the thread, Stop keeps the text already received.
@@ -14,6 +30,8 @@ export function useChat(api: Api) {
   const [activeId, setActiveId] = useState('');
   const [asking, setAsking] = useState(false);
   const [pageError, setPageError] = useState('');
+  // null: no window, every query reads all data. Applied by the proxy as a _query filter.
+  const [range, setRange] = useState<TimeRange | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const fail = (err: unknown) => setPageError(err instanceof Error ? err.message : String(err));
@@ -114,7 +132,11 @@ export function useChat(api: Api) {
       nameThread(id, text);
     }
     dispatch({ type: 'append', id, message: { role: 'user', content: text } });
-    dispatch({ type: 'append', id, message: { role: 'assistant', content: '', steps: [] } });
+    dispatch({
+      type: 'append',
+      id,
+      message: { role: 'assistant', content: '', steps: [], ...(range && { range }) },
+    });
 
     let ok = false;
     let failure = '';
@@ -122,7 +144,7 @@ export function useChat(api: Api) {
     abortRef.current = ac;
     try {
       const res = await api.ask(
-        { question: text, conversation_id: id, edit_from: edit?.rank },
+        { question: text, conversation_id: id, edit_from: edit?.rank, from: range?.from, to: range?.to },
         ac.signal
       );
       const body = res.response?.body;
@@ -131,17 +153,26 @@ export function useChat(api: Api) {
         if (name === 'token') {
           dispatch({ type: 'patchLast', id, patch: (m) => ({ content: m.content + ev.text }) });
         } else if (name === 'step') {
-          dispatch({ type: 'patchLast', id, patch: (m) => ({ steps: [...(m.steps ?? []), ev] }) });
+          // An esql step already announced by `exec` is not added twice.
+          dispatch({ type: 'patchLast', id, patch: (m) => ({ steps: addStep(m.steps ?? [], ev) }) });
+        } else if (name === 'exec') {
+          dispatch({ type: 'patchLast', id, patch: (m) => ({ steps: applyExec(m.steps ?? [], ev) }) });
         } else if (name === 'done') {
           ok = !ev.error;
           dispatch({
             type: 'patchLast',
             id,
-            patch: (m) => ({ content: ev.answer ?? m.content, error: ev.error, steps: [], queries: ev.steps }),
+            patch: (m) => ({
+              content: ev.answer ?? m.content,
+              error: ev.error,
+              errorCode: ev.code,
+              errorQuery: ev.query,
+              queries: ev.steps,
+            }),
           });
         } else if (name === 'error') {
           failure = ev.error;
-          dispatch({ type: 'patchLast', id, patch: { error: ev.error } });
+          dispatch({ type: 'patchLast', id, patch: { error: ev.error, errorCode: ev.code } });
         }
       }
     } catch (err) {
@@ -162,5 +193,5 @@ export function useChat(api: Api) {
     return true;
   };
 
-  return { threads, activeId, asking, pageError, open, newChat, remove, rename, send, stop };
+  return { threads, activeId, asking, pageError, range, setRange, open, newChat, remove, rename, send, stop };
 }

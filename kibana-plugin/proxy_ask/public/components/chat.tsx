@@ -5,9 +5,11 @@ import type { Api } from '../api';
 import type { DiscoverHref } from '../application';
 import { useChat } from '../state/use_chat';
 import type { Thread } from '../state/types';
+import { ScopeBadge } from './scope_badge';
 import { Composer } from './composer';
 import { Message } from './message';
 import { TextModal } from './text_modal';
+import { TimeRangeBar } from './time_range_bar';
 import { ThreadList } from './thread_list';
 
 const COLUMN = { width: '100%', maxWidth: 820, margin: '0 auto' } as const;
@@ -65,6 +67,9 @@ export const Chat: React.FC<{ api: Api; discoverHref?: DiscoverHref }> = ({ api,
     el.scrollTop += delta;
   }, [messages]);
 
+  // The scope badge answers "why is it empty?": the ACL error links to it.
+  const focusScope = () => document.querySelector<HTMLElement>('[data-test-subj="proxyAskScope"]')?.focus();
+
   const composer = <Composer asking={chat.asking} onSend={(t) => chat.send(t)} onStop={chat.stop} />;
   const error = chat.pageError && (
     <>
@@ -95,6 +100,9 @@ export const Chat: React.FC<{ api: Api; discoverHref?: DiscoverHref }> = ({ api,
         />
       </div>
       <div style={{ minWidth: 0, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ ...COLUMN, flexShrink: 0, paddingBottom: 8 }}>
+          <TimeRangeBar range={chat.range} onChange={chat.setRange} disabled={chat.asking} />
+        </div>
         <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', minHeight: 0, paddingRight: 8 }}>
           {messages.length === 0 ? (
             <div style={{ ...COLUMN, minHeight: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
@@ -145,6 +153,9 @@ export const Chat: React.FC<{ api: Api; discoverHref?: DiscoverHref }> = ({ api,
                         : undefined
                     }
                     discoverHref={discoverHref}
+                    onNewChat={chat.asking ? undefined : chat.newChat}
+                    onShowScope={focusScope}
+                    onRunQuery={(esql, r) => api.runQuery(esql, r)}
                   />
                   <EuiSpacer size="m" />
                 </React.Fragment>
@@ -155,6 +166,8 @@ export const Chat: React.FC<{ api: Api; discoverHref?: DiscoverHref }> = ({ api,
         {/* Outside the scroller so the question field stays on screen. */}
         <div style={{ ...COLUMN, flexShrink: 0, paddingTop: 8 }}>
           {error}
+          <ScopeBadge api={api} />
+          <EuiSpacer size="xs" />
           {composer}
         </div>
       </div>

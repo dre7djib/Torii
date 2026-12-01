@@ -528,6 +528,33 @@ func TestRelayESQLSameTeamAllowed(t *testing.T) {
 	}
 }
 
+func TestRelayESQLAsyncIDForwarded(t *testing.T) {
+	var gotRunAs, gotMethod, gotPath string
+	relay, called := newTestRelay(t, func(w http.ResponseWriter, r *http.Request) {
+		gotRunAs = r.Header.Get("es-security-runas-user")
+		gotMethod, gotPath = r.Method, r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	})
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		*called = false
+		req := httptest.NewRequest(method, "/_query/async/abc123", nil)
+		req.Header.Set("Authorization", basicHeader("alice", "goodpass"))
+		rec := httptest.NewRecorder()
+		relay.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !*called || gotRunAs != "alice" || gotMethod != method || gotPath != "/_query/async/abc123" {
+			t.Fatalf("%s: status=%d called=%v runas=%s path=%s", method, rec.Code, *called, gotRunAs, gotPath)
+		}
+	}
+	*called = false
+	req := httptest.NewRequest(http.MethodGet, "/_query/async", nil)
+	req.Header.Set("Authorization", basicHeader("alice", "goodpass"))
+	rec := httptest.NewRecorder()
+	relay.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || *called {
+		t.Fatalf("bare /_query/async: status=%d called=%v", rec.Code, *called)
+	}
+}
+
 func TestRelayESQLCrossTeamENRICHDenied(t *testing.T) {
 	called := false
 	relay := newESQLRelay(t, func(w http.ResponseWriter, r *http.Request) {

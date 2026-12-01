@@ -6,10 +6,11 @@ import { i18n } from '@kbn/i18n';
 import { EuiTab, EuiTabs, EuiTitle } from '@elastic/eui';
 import { PLUGIN_NAME } from '../common';
 import { createApi } from './api';
+import type { TimeRange } from './state/types';
 import { Chat } from './components/chat';
 import { UsagePanel } from './components/usage_panel';
 
-export type DiscoverHref = (esql: string) => string;
+export type DiscoverHref = (esql: string, range?: TimeRange) => string;
 
 const ProxyAskApp: React.FC<{ http: CoreStart['http']; discoverHref?: DiscoverHref }> = ({ http, discoverHref }) => {
   const [api] = useState(() => createApi(http));
@@ -68,7 +69,7 @@ const ProxyAskApp: React.FC<{ http: CoreStart['http']; discoverHref?: DiscoverHr
 export function renderApp(core: CoreStart, { element }: AppMountParameters, share?: SharePluginStart) {
   // Discover's locator takes an ES|QL query directly; no share plugin or no Discover = no button.
   const locator = share?.url.locators.get('DISCOVER_APP_LOCATOR');
-  const discoverHref = locator ? (esql: string) => locator.getRedirectUrl({ query: { esql } }) : undefined;
+  const discoverHref = locator ? (esql: string, range?: TimeRange) => locator.getRedirectUrl({ query: { esql }, ...(range && { timeRange: range }) }) : undefined;
   ReactDOM.render(core.rendering.addContext(<ProxyAskApp http={core.http} discoverHref={discoverHref} />), element);
   return () => ReactDOM.unmountComponentAtNode(element);
 }

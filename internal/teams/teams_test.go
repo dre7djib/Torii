@@ -85,3 +85,24 @@ func TestRolesCapped(t *testing.T) {
 		t.Fatalf("spaces: %v", s)
 	}
 }
+
+func TestScope(t *testing.T) {
+	c, err := Parse(two())
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, indices := c.Scope([]string{"a-v", "a-e"}) // two levels of one team: listed once
+	if !reflect.DeepEqual(names, []string{"a"}) || len(indices) == 0 {
+		t.Fatalf("single team: %v %v", names, indices)
+	}
+	names, both := c.Scope([]string{"b-adm", "a-v"})
+	if !reflect.DeepEqual(names, []string{"a", "b"}) || len(both) <= len(indices) {
+		t.Fatalf("multi team: %v %v", names, both)
+	}
+	if names, indices := c.Scope([]string{"nobody"}); len(names) != 0 || indices == nil {
+		t.Fatalf("no team must be empty, not nil: %v %v", names, indices)
+	}
+	if names, _ := (*Config)(nil).Scope([]string{"a-v"}); len(names) != 0 {
+		t.Fatalf("nil config: %v", names)
+	}
+}

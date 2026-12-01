@@ -173,6 +173,33 @@ func (c *Config) Memberships(groups []string) []Membership {
 	return out
 }
 
+// Scope returns the teams the groups belong to and the union of their index
+// patterns (YAML order, no duplicates). Both are empty slices, never nil, so
+// they marshal as [].
+func (c *Config) Scope(groups []string) (names, indices []string) {
+	names, indices = []string{}, []string{}
+	if c == nil {
+		return
+	}
+	for _, m := range c.Memberships(groups) {
+		if contains(names, m.Team) {
+			continue // a second level of the same team adds nothing
+		}
+		names = append(names, m.Team)
+		for _, t := range c.teams {
+			if t.Name != m.Team {
+				continue
+			}
+			for _, ix := range t.Indices {
+				if !contains(indices, ix) {
+					indices = append(indices, ix)
+				}
+			}
+		}
+	}
+	return
+}
+
 func contains(s []string, v string) bool {
 	for _, x := range s {
 		if x == v {

@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -105,6 +106,10 @@ type request struct {
 	// EditFrom replaces the EditFrom-th user question of the stored thread
 	// (0 = first) and drops everything after it (J2-16).
 	EditFrom *int `json:"edit_from"`
+	// From/To bound @timestamp for every query of the turn (date math such as
+	// "now-15m" or ISO dates). Elasticsearch enforces it as the _query filter.
+	From string `json:"from"`
+	To   string `json:"to"`
 
 	cutTS string // timestamp of the edited question; "" when not editing
 }
@@ -136,13 +141,25 @@ func (s *sink) event(name string, v any) {
 }
 
 // fail reports an error: an HTTP status in JSON mode, an error event once the stream is open.
-func (s *sink) fail(code int, msg string) {
+// code is a stable machine-readable cause (see the codes below); the plugin keys its wording on it.
+func (s *sink) fail(status int, code, msg string) {
 	if s.sse {
-		s.event("error", map[string]string{"error": msg})
+		s.event("error", map[string]string{"error": msg, "code": code})
 		return
 	}
-	writeJSON(s.w, code, response{Error: msg})
+	writeJSON(s.w, status, response{Error: msg, Code: code})
 }
+
+// Error codes of an error event or response.
+const (
+	CodeACLDenied      = "acl_denied"      // the proxy refused the data
+	CodeESQLError      = "esql_error"      // syntax or execution error
+	CodeTimeout        = "timeout"         // the turn ran past its deadline
+	CodeLLMUnavailable = "llm_unavailable" // model call failed
+	CodeUnavailable    = "unavailable"     // schema lookup failed
+	CodeMaxTurns       = "max_turns"       // the tool loop hit its turn cap
+	CodeEmptyReply     = "empty_reply"     // the model said nothing
+)
 
 func (s *sink) done(out response) {
 	if s.sse {
@@ -158,16 +175,54 @@ func (s *sink) token(text string) {
 	}
 }
 
+// timeRange is the @timestamp window a turn or a manual query is limited to.
+type timeRange struct{ From, To string }
+
+var rangeValue = regexp.MustCompile(`^[A-Za-z0-9:.+\-/_ ]{1,64}$`)
+
+// parseRange validates user-supplied bounds; both empty means no window.
+func parseRange(from, to string) (*timeRange, error) {
+	if from == "" && to == "" {
+		return nil, nil
+	}
+	for _, v := range []string{from, to} {
+		if v != "" && !rangeValue.MatchString(v) {
+			return nil, errors.New("invalid time range")
+		}
+	}
+	return &timeRange{from, to}, nil
+}
+
+// filter is the _query "filter" body for the window, nil when there is none.
+func (tr *timeRange) filter() map[string]any {
+	if tr == nil {
+		return nil
+	}
+	b := map[string]string{}
+	if tr.From != "" {
+		b["gte"] = tr.From
+	}
+	if tr.To != "" {
+		b["lte"] = tr.To
+	}
+	return map[string]any{"range": map[string]any{"@timestamp": b}}
+}
+
 type step struct {
-	ESQL    string          `json:"esql"`
-	Columns json.RawMessage `json:"columns,omitempty"`
-	Values  json.RawMessage `json:"values,omitempty"`
+	// Aggregates is true for a STATS query: the plugin may chart it.
+	Aggregates bool            `json:"aggregates,omitempty"`
+	ESQL       string          `json:"esql"`
+	Columns    json.RawMessage `json:"columns,omitempty"`
+	Values     json.RawMessage `json:"values,omitempty"`
 }
 
 type response struct {
 	Answer string `json:"answer,omitempty"`
 	Steps  []step `json:"steps,omitempty"`
 	Error  string `json:"error,omitempty"`
+	// Code is the stable cause of Error; Query is the failing ES|QL for esql_error.
+	Code  string `json:"code,omitempty"`
+	Query string `json:"query,omitempty"`
 }
 
 type toolCall struct {
@@ -237,6 +292,11 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id auth.Identity
 		writeJSON(w, http.StatusBadRequest, response{Error: "question required"})
 		return
 	}
+	rng, err := parseRange(req.From, req.To)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, response{Error: err.Error()})
+		return
+	}
 	var t tally
 	if req.ConversationID != "" {
 		// The stored thread replaces whatever history the browser sent.
@@ -266,11 +326,11 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id auth.Identity
 
 	schema, err := h.schema(ctx, id, dc)
 	if err != nil {
-		out.fail(http.StatusBadGateway, "schema lookup failed")
+		out.fail(http.StatusBadGateway, CodeUnavailable, "schema lookup failed")
 		return
 	}
 	if schema == "" {
-		out.done(response{Error: "no index you may read"})
+		out.done(response{Error: "no index you may read", Code: CodeACLDenied})
 		return
 	}
 
@@ -281,25 +341,39 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id auth.Identity
 	for _, m := range req.History {
 		msgs = append(msgs, chatMessage{Role: m.Role, Content: m.Content})
 	}
+	if rng != nil {
+		msgs = append(msgs, chatMessage{Role: "user", Content: fmt.Sprintf(
+			"Time range already applied to every query on @timestamp: from %q to %q. Do not add your own @timestamp filter for it.", rng.From, rng.To)})
+	}
 	msgs = append(msgs, chatMessage{Role: "user", Content: "Question: " + req.Question})
 
 	var steps []step
-	var lastDenial string
+	var lastDenial, lastESQLErr, lastESQL string
+	// gone: the turn is over without an answer. A deadline is reported; a client that left (Stop) is not.
+	gone := func() bool {
+		if ctx.Err() == nil {
+			return false
+		}
+		if r.Context().Err() == nil {
+			out.fail(http.StatusGatewayTimeout, CodeTimeout, "timed out")
+		}
+		return true
+	}
 	end := func(answer string, capped bool, stop string) {
-		resp := finish(out, answer, steps, lastDenial, capped, stop)
+		resp := finish(out, answer, steps, lastDenial, capped, stop, lastESQLErr, lastESQL)
 		if req.ConversationID != "" {
 			h.persist(id, req, resp, lastDenial, t)
 		}
 	}
 	for turn := 0; turn < maxTurns; turn++ {
 		// Client gone (Stop) or deadline: no further model call, no tool run.
-		if ctx.Err() != nil {
+		if gone() {
 			return
 		}
 		msg, err := h.complete(ctx, msgs, out.token, &t.tokens)
 		if err != nil {
-			if ctx.Err() == nil {
-				out.fail(http.StatusBadGateway, "model call failed")
+			if !gone() {
+				out.fail(http.StatusBadGateway, CodeLLMUnavailable, "model call failed")
 			}
 			return
 		}
@@ -309,7 +383,7 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id auth.Identity
 		}
 		msgs = append(msgs, msg)
 		for _, tc := range msg.ToolCalls {
-			if ctx.Err() != nil {
+			if gone() {
 				return
 			}
 			if stop := h.checkBudget(&t, tc); stop != "" {
@@ -319,12 +393,23 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id auth.Identity
 				end("", false, stop)
 				return
 			}
-			body, st, denial := h.execTool(ctx, id, dc, tc)
+			if out.sse && tc.Function.Name == "run_esql" {
+				if q, qerr := stringArg(tc.Function.Arguments, "query"); qerr == nil {
+					out.event("exec", map[string]any{"phase": "start", "esql": q})
+				}
+			}
+			body, st, denial := h.execTool(ctx, id, dc, rng, tc)
+			if out.sse && tc.Function.Name == "run_esql" {
+				out.event("exec", map[string]any{"phase": "end", "ok": st != nil})
+			}
 			if tc.Function.Name == "run_esql" {
 				if st != nil {
 					t.ran++
 				} else {
 					t.failed++ // hook refusal, ES error or bad arguments
+					if q, qerr := stringArg(tc.Function.Arguments, "query"); qerr == nil && denial == "" {
+						lastESQLErr, lastESQL = body, q
+					}
 				}
 			}
 			if st != nil {
@@ -369,29 +454,32 @@ func checkHistory(h []historyMsg) string {
 
 // finish writes the answer. A denial with no successful query replaces the
 // error so the caller sees the hook text, not a model invention.
-func finish(s *sink, answer string, steps []step, lastDenial string, capped bool, stop string) response {
+func finish(s *sink, answer string, steps []step, lastDenial string, capped bool, stop, esqlErr, esqlQuery string) response {
 	out := response{Answer: answer, Steps: steps}
 	if capped {
-		out.Error = "stopped after 6 turns"
+		out.Error, out.Code = "stopped after 6 turns", CodeMaxTurns
+	}
+	if len(steps) == 0 && esqlErr != "" && (capped || answer == "") {
+		out.Error, out.Code, out.Query = esqlErr, CodeESQLError, esqlQuery
 	}
 	if len(steps) == 0 && lastDenial != "" {
-		out.Error = lastDenial
+		out.Error, out.Code, out.Query = lastDenial, CodeACLDenied, ""
 	}
 	if stop != "" {
-		out.Error = stop
+		out.Error, out.Code, out.Query = stop, stopCodes[stop], ""
 	}
 	if out.Answer == "" && out.Error == "" {
-		out.Error = "empty model reply"
+		out.Error, out.Code = "empty model reply", CodeEmptyReply
 	}
 	s.done(out)
 	return out
 }
 
 // execTool runs one tool call. Unknown names never reach Elasticsearch.
-func (h *Handler) execTool(ctx context.Context, id auth.Identity, dc acl.DecideContext, tc toolCall) (body string, st *step, denial string) {
+func (h *Handler) execTool(ctx context.Context, id auth.Identity, dc acl.DecideContext, rng *timeRange, tc toolCall) (body string, st *step, denial string) {
 	switch tc.Function.Name {
 	case "run_esql":
-		return h.toolRun(ctx, id, dc, tc.Function.Arguments)
+		return h.toolRun(ctx, id, dc, rng, tc.Function.Arguments)
 	case "get_schema":
 		body, denial = h.toolSchema(ctx, id, dc, tc.Function.Arguments)
 		return body, nil, denial
@@ -405,7 +493,7 @@ func (h *Handler) beforeRun(ctx context.Context, id auth.Identity, dc acl.Decide
 	return esql.Allow(ctx, query, id, dc, h.Policy(), h.Resolver, h.Enrich)
 }
 
-func (h *Handler) toolRun(ctx context.Context, id auth.Identity, dc acl.DecideContext, args string) (string, *step, string) {
+func (h *Handler) toolRun(ctx context.Context, id auth.Identity, dc acl.DecideContext, rng *timeRange, args string) (string, *step, string) {
 	query, err := stringArg(args, "query")
 	if err != nil {
 		return "invalid arguments", nil, ""
@@ -414,7 +502,7 @@ func (h *Handler) toolRun(ctx context.Context, id auth.Identity, dc acl.DecideCo
 		h.writeAudit(id, query, 0, err)
 		return err.Error(), nil, err.Error()
 	}
-	cols, vals, err := h.run(ctx, id, query)
+	cols, vals, err := h.run(ctx, id, query, rng)
 	if err != nil {
 		h.writeAudit(id, query, 0, nil)
 		return clip(err.Error(), 4096), nil, ""
@@ -426,7 +514,7 @@ func (h *Handler) toolRun(ctx context.Context, id auth.Identity, dc acl.DecideCo
 		Columns json.RawMessage `json:"columns"`
 		Values  json.RawMessage `json:"values"`
 	}{cols, vals})
-	return string(b), &step{ESQL: query, Columns: cols, Values: vals}, ""
+	return string(b), &step{ESQL: query, Columns: cols, Values: vals, Aggregates: esql.Parse(query).Aggregates}, ""
 }
 
 // beforeSchema refuses an index the caller may not read. It does not fetch a mapping.
@@ -723,8 +811,12 @@ func (h *Handler) complete(ctx context.Context, msgs []chatMessage, onToken func
 }
 
 // run POSTs an already-allowed query to /_query as the caller.
-func (h *Handler) run(ctx context.Context, id auth.Identity, query string) (columns, values json.RawMessage, err error) {
-	payload, _ := json.Marshal(map[string]string{"query": query})
+func (h *Handler) run(ctx context.Context, id auth.Identity, query string, rng *timeRange) (columns, values json.RawMessage, err error) {
+	req := map[string]any{"query": query}
+	if f := rng.filter(); f != nil {
+		req["filter"] = f
+	}
+	payload, _ := json.Marshal(req)
 	body, status, err := h.es(ctx, id, http.MethodPost, "/_query", payload)
 	if err != nil {
 		return nil, nil, err

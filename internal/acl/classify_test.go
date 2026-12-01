@@ -6,6 +6,9 @@ func TestIsESQL(t *testing.T) {
 	if !IsESQL("/_query") || !IsESQL("/_query/async") || IsESQL("/logs/_query") {
 		t.Fatal("IsESQL path mismatch")
 	}
+	if !IsESQLAsyncID("/_query/async/abc") || IsESQLAsyncID("/_query/async") || IsESQLAsyncID("/_query/async/a/b") {
+		t.Fatal("IsESQLAsyncID path mismatch")
+	}
 }
 
 func TestClassify(t *testing.T) {

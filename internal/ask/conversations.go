@@ -156,6 +156,25 @@ func (h *Handler) memberships(id auth.Identity) []teams.Membership {
 	return h.Teams.Memberships(id.Groups)
 }
 
+// MePath is the caller's own scope: teams and index patterns.
+const MePath = "/_proxy/me"
+
+// ServeMe answers GET /_proxy/me, the same teams/indices as /auth/me for
+// callers that arrive through Kibana's per-user relay.
+func (h *Handler) ServeMe(w http.ResponseWriter, r *http.Request, id auth.Identity) {
+	w.Header().Set("X-elastic-product", "Elasticsearch")
+	if r.Method != http.MethodGet {
+		writeAny(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	var tc *teams.Config
+	if h != nil {
+		tc = h.Teams
+	}
+	names, indices := tc.Scope(id.Groups)
+	writeAny(w, http.StatusOK, map[string]any{"subject": id.Subject, "teams": names, "indices": indices})
+}
+
 // UsagePath is the admin usage report (J2-17).
 const UsagePath = "/_proxy/usage"
 
@@ -298,7 +317,7 @@ func (h *Handler) getConversation(ctx context.Context, w http.ResponseWriter, id
 				if err := h.beforeRun(ctx, id, dc, q); err != nil {
 					h.writeAudit(id, q, 0, err)
 					row.Error = err.Error()
-				} else if cols, vals, err := h.run(ctx, id, q); err != nil {
+				} else if cols, vals, err := h.run(ctx, id, q, nil); err != nil {
 					h.writeAudit(id, q, 0, nil)
 					row.Error = clip(err.Error(), 500)
 				} else {

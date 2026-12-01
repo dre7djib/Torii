@@ -169,7 +169,7 @@ func (rl *relay) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if rl.cfg.Kerberos != nil {
 		w.Header().Set("WWW-Authenticate", "Negotiate")
 	}
-	if rl.isTokenRoute(r) || isAskRoute(r) || isConversationsRoute(r) || isUsageRoute(r) {
+	if rl.isTokenRoute(r) || isAskRoute(r) || isConversationsRoute(r) || isUsageRoute(r) || r.URL.Path == ask.MePath || r.URL.Path == ask.QueryPath {
 		identityTokenError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
@@ -211,6 +211,14 @@ func (rl *relay) decideAndForward(w http.ResponseWriter, r *http.Request, id aut
 		rl.cfg.Ask.ServeConversations(w, r, id)
 		return
 	}
+	if r.URL.Path == ask.QueryPath {
+		rl.cfg.Ask.ServeQuery(w, r, id)
+		return
+	}
+	if r.URL.Path == ask.MePath {
+		rl.cfg.Ask.ServeMe(w, r, id)
+		return
+	}
 	if isUsageRoute(r) {
 		rl.cfg.Ask.ServeUsage(w, r, id)
 		return
@@ -231,6 +239,13 @@ func (rl *relay) decideAndForward(w http.ResponseWriter, r *http.Request, id aut
 
 	decideCtx := acl.DecideContext{RemoteAddr: r.RemoteAddr, Method: r.Method, Time: time.Now()}
 	action := acl.Classify(r.Method, r.URL.Path)
+
+	if (r.Method == http.MethodGet || r.Method == http.MethodDelete) && acl.IsESQLAsyncID(r.URL.Path) {
+		r.Header.Set("Authorization", basicAuthHeader(rl.cfg.RunAsUser, rl.cfg.RunAsPassword))
+		r.Header.Set("es-security-runas-user", id.Subject)
+		rl.proxy.ServeHTTP(w, r)
+		return
+	}
 
 	if r.Method == http.MethodPost && acl.IsESQL(r.URL.Path) {
 		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))

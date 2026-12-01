@@ -9,7 +9,13 @@ export async function proxyCall(
   logger: Logger,
   method: ProxyMethod,
   path: string,
-  opts: { body?: Record<string, unknown>; messages?: Record<number, string>; fallback: string }
+  opts: {
+    body?: Record<string, unknown>;
+    messages?: Record<number, string>;
+    fallback: string;
+    // Pass the proxy's own `error` text and stable `code` through (attributes.code).
+    relayError?: boolean;
+  }
 ): Promise<IKibanaResponse> {
   const core = await context.core;
   try {
@@ -22,9 +28,13 @@ export async function proxyCall(
   } catch (err) {
     const statusCode = (err as { statusCode?: number }).statusCode ?? 502;
     logger.error(`${method} ${path} failed: ${err}`);
+    const up = opts.relayError
+      ? (err as { body?: { error?: string; code?: string } }).body
+      : undefined;
+    const message = opts.messages?.[statusCode] ?? up?.error ?? opts.fallback;
     return response.customError({
       statusCode,
-      body: { message: opts.messages?.[statusCode] ?? opts.fallback },
+      body: up?.code ? { message, attributes: { code: up.code } } : { message },
     });
   }
 }
