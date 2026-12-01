@@ -49,7 +49,7 @@ jobs:
           fi
           # Values end up in shell, refs and image tags: accept nothing else.
           echo "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
-          echo "$matrix" | jq -e 'length > 0 and all(.[]; test("^[0-9]+\.[0-9]+\.[0-9]+$"))' >/dev/null
+          echo "$matrix" | jq -e 'length > 0 and all(.[]; test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' >/dev/null
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
