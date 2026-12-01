@@ -152,11 +152,11 @@ jobs:
           images: dre7djib/torii-kibana
           flavor: |
             latest=false
-            suffix=-${{ matrix.kibana }}
+          # <kibana>: newest Torii built for that Kibana (stable releases only);
+          # <version>-<kibana>: pinned.
           tags: |
-            type=semver,pattern={{version}},value=${{ needs.versions.outputs.tag }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ needs.versions.outputs.tag }}
-            type=raw,value=latest,enable=${{ !contains(needs.versions.outputs.tag, '-') }}
+            type=semver,pattern={{version}}-${{ matrix.kibana }},value=${{ needs.versions.outputs.tag }}
+            type=raw,value=${{ matrix.kibana }},enable=${{ !contains(needs.versions.outputs.tag, '-') }}
       - uses: docker/build-push-action@v6
         with:
           context: .

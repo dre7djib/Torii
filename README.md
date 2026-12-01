@@ -49,9 +49,11 @@ bin/kibana-plugin install file:///path/to/torii-kibana-<version>_kbn<kibanaVersi
 | Image | Tags |
 | --- | --- |
 | `dre7djib/torii` | `X.Y.Z`, `X.Y`, `latest` |
-| `dre7djib/torii-kibana` | `X.Y.Z-<kibanaVersion>`, `X.Y-<kibanaVersion>`, `latest-<kibanaVersion>` |
+| `dre7djib/torii-kibana` | `<kibanaVersion>` (newest Torii for that Kibana), `X.Y.Z-<kibanaVersion>` (pinned) |
 
-Pre-releases (`vX.Y.Z-rc1`) get no `X.Y` or `latest` tag.
+For example `docker pull dre7djib/torii-kibana:8.19.23` gives the latest Torii built for Kibana 8.19.23.
+
+Pre-releases (`vX.Y.Z-rc1`) get no `X.Y`, `latest` or `<kibanaVersion>` tag.
 
 ## Running the proxy image
 
