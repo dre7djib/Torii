@@ -1,0 +1,53 @@
+version: 2
+project_name: proxy-elk
+
+before:
+  hooks:
+    - go mod tidy -diff
+
+builds:
+  - id: proxy
+    main: ./cmd/proxy
+    binary: proxy
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    ignore:
+      - {goos: windows, goarch: arm64}
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{.Version}}"]
+
+archives:
+  - id: proxy
+    formats: [tar.gz]
+    format_overrides:
+      - {goos: windows, formats: [zip]}
+    name_template: "proxy-elk_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - src: deploy/systemd/*
+        dst: systemd
+        strip_parent: true
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  sort: asc
+  filters:
+    exclude: ["^docs:", "^test:", "^chore:", "^ci:", "Merge "]
+
+dockers_v2:
+  - ids: [proxy]
+    images: [dre7djib/proxy-elk]
+    dockerfile: Dockerfile.goreleaser
+    platforms: [linux/amd64, linux/arm64]
+    # Empty tags are dropped: no X.Y or latest for pre-releases (v1.2.3-rc1).
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}{{ .Major }}.{{ .Minor }}{{ end }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+
+release:
+  prerelease: auto
