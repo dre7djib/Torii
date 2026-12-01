@@ -2,12 +2,12 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "proxy-elk: how it works, layer by layer",
+    "title": "Torii: how it works, layer by layer",
     "locale": "en",
     "output": "docs/wiki/layers/index.html",
     "quality_profile": "showcase",
     "repository": {
-      "url": "https://github.com/dre7djib/proxy-elk.git",
+      "url": "https://github.com/dre7djib/Torii.git",
       "provider": "github",
       "revision": "8ebe8427eed50042965559c2c152faeff215ceb5"
     }
@@ -177,7 +177,7 @@
   "boundaries": [
     {
       "kind": "security-group",
-      "label": "proxy-elk (single Go binary)",
+      "label": "Torii (single Go binary)",
       "wraps": [
         "authn",
         "authz",

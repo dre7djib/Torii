@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "parentHref": "index.html",
     "repository": {
-      "url": "https://github.com/dre7djib/proxy-elk.git",
+      "url": "https://github.com/dre7djib/Torii.git",
       "provider": "github",
       "revision": "8ebe8427eed50042965559c2c152faeff215ceb5"
     },
@@ -40,7 +40,7 @@
     },
     {
       "id": "proxy",
-      "label": "proxy-elk"
+      "label": "Torii"
     },
     {
       "id": "spike",

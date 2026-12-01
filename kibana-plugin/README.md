@@ -22,7 +22,7 @@ node scripts/jest --config plugins/proxy_ask/jest.config.js
 cd plugins/proxy_ask && node ../../scripts/plugin_helpers build --kibana-version <version>
 ```
 
-Image: `DOCKER_BUILDKIT=1 docker build -f kibana/Dockerfile -t proxy-elk-kibana .` from the repo root.
+Image: `DOCKER_BUILDKIT=1 docker build -f kibana/Dockerfile -t torii-kibana .` from the repo root.
 The zip it produces is what you install on an existing Kibana with `bin/kibana-plugin install`.
 
 Renaming from `spikeAsk`: URLs `/app/spikeAsk`, `SPIKEASK_*` variables and bookmarks are gone.

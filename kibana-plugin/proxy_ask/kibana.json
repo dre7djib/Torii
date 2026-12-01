@@ -8,6 +8,6 @@
   "requiredPlugins": [],
   "optionalPlugins": ["share"],
   "owner": {
-    "name": "Proxy ELK"
+    "name": "Torii"
   }
 }

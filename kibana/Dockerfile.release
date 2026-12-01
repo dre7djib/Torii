@@ -1,0 +1,9 @@
+# Release image: official Kibana + the plugin zip already built by the release
+# workflow (no Kibana monorepo build here; for that see ./Dockerfile).
+#   docker build -f kibana/Dockerfile.release \
+#     --build-arg KIBANA_VERSION=8.19.23 --build-arg PLUGIN_ZIP=dist/<plugin>.zip .
+ARG KIBANA_VERSION
+FROM docker.elastic.co/kibana/kibana:${KIBANA_VERSION}
+ARG PLUGIN_ZIP
+COPY ${PLUGIN_ZIP} /tmp/torii_ask.zip
+RUN bin/kibana-plugin install file:///tmp/torii_ask.zip

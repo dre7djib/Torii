@@ -1,0 +1,8 @@
+# Used by GoReleaser only (dockers_v2): the binary is prebuilt and copied from
+# the build context. For a local build from source, use ./Dockerfile.
+FROM gcr.io/distroless/static-debian12:nonroot
+ARG TARGETPLATFORM
+COPY ${TARGETPLATFORM}/proxy /usr/local/bin/proxy
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/proxy", "-config", "/etc/proxy/proxy.yaml"]
