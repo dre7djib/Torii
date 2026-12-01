@@ -5,5 +5,5 @@
 ARG KIBANA_VERSION
 FROM docker.elastic.co/kibana/kibana:${KIBANA_VERSION}
 ARG PLUGIN_ZIP
-COPY ${PLUGIN_ZIP} /tmp/proxy_ask.zip
-RUN bin/kibana-plugin install file:///tmp/proxy_ask.zip
+COPY ${PLUGIN_ZIP} /tmp/torii_ask.zip
+RUN bin/kibana-plugin install file:///tmp/torii_ask.zip

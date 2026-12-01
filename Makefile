@@ -6,7 +6,7 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 .PHONY: release clean
 release: clean
 	for arch in amd64 arm64; do \
-	  name=proxy-elk_$(VERSION)_linux_$$arch; \
+	  name=torii_$(VERSION)_linux_$$arch; \
 	  mkdir -p dist/$$name || exit 1; \
 	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" \
 	    -o dist/$$name/proxy ./cmd/proxy || exit 1; \

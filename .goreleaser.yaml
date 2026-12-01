@@ -1,5 +1,5 @@
 version: 2
-project_name: proxy-elk
+project_name: torii
 
 before:
   hooks:
@@ -22,7 +22,7 @@ archives:
     formats: [tar.gz]
     format_overrides:
       - {goos: windows, formats: [zip]}
-    name_template: "proxy-elk_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    name_template: "torii_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - LICENSE
       - src: deploy/systemd/*
@@ -40,7 +40,7 @@ changelog:
 
 dockers_v2:
   - ids: [proxy]
-    images: [dre7djib/proxy-elk]
+    images: [dre7djib/torii]
     dockerfile: Dockerfile.goreleaser
     platforms: [linux/amd64, linux/arm64]
     # Empty tags are dropped: no X.Y or latest for pre-releases (v1.2.3-rc1).

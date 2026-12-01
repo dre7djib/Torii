@@ -10,7 +10,7 @@
 #   - full build takes 7 to 10 minutes.
 #
 # The context is the repository root:
-#   DOCKER_BUILDKIT=1 docker build -f kibana/Dockerfile -t proxy-elk-kibana .
+#   DOCKER_BUILDKIT=1 docker build -f kibana/Dockerfile -t torii-kibana .
 # Cache: the Kibana clone layer comes BEFORE the plugin copy.
 
 # ---- Stage 1: build the plugin inside a Kibana monorepo checkout ----
@@ -51,6 +51,6 @@ RUN corepack prepare pnpm@$(node -p "require('./package.json').engines.pnpm") --
 
 # ---- Stage 2: official Kibana image + plugin installed ----
 FROM docker.elastic.co/kibana/kibana:8.19.23
-COPY --from=plugin-builder /build/kibana/plugins/proxy_ask/build/*.zip /tmp/proxy_ask.zip
-RUN /usr/share/kibana/bin/kibana-plugin install file:///tmp/proxy_ask.zip \
+COPY --from=plugin-builder /build/kibana/plugins/proxy_ask/build/*.zip /tmp/torii_ask.zip
+RUN /usr/share/kibana/bin/kibana-plugin install file:///tmp/torii_ask.zip \
     && /usr/share/kibana/bin/kibana --optimize
