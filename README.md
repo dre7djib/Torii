@@ -36,7 +36,7 @@ Project versions follow [SemVer](https://semver.org/) and are independent of Ela
 
 Kibana only loads a plugin built for its **exact** version (patch included), so there is one zip per Kibana version. When Elastic ships a new patch, run the *Release* workflow manually with `kibana_version` to add a zip to an existing release.
 
-**Proxy binary (no Docker).** Download `torii_<version>_<os>_<arch>` (`tar.gz`, `zip` on Windows; linux/macOS amd64+arm64, windows amd64) from the [Releases](https://github.com/dre7djib/torii/releases) page, check it against `checksums.txt` (SHA-256), and unpack. Linux archives include `systemd/install.sh` (see `deploy/systemd`).
+**Proxy binary (no Docker).** Download `torii_<version>_<os>_<arch>` (`tar.gz`, `zip` on Windows; linux/macOS amd64+arm64, windows amd64) from the [Releases](https://github.com/dre7djib/Torii/releases) page, check it against `checksums.txt` (SHA-256), and unpack. Linux archives include `systemd/install.sh` (see `deploy/systemd`).
 
 **Kibana plugin zip.** On an existing Kibana of the matching version, then restart it:
 
