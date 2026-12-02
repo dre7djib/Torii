@@ -40,7 +40,7 @@ changelog:
 
 dockers_v2:
   - ids: [proxy]
-    images: [dre7djib/torii]
+    images: [dredjib/torii]
     dockerfile: Dockerfile.goreleaser
     platforms: [linux/amd64, linux/arm64]
     # Empty tags are dropped: no X.Y or latest for pre-releases (v1.2.3-rc1).
