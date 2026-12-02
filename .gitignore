@@ -3,6 +3,8 @@ spike/.env
 
 .cursor/
 
+.review/
+
 
 # macOS
 .DS_Store
