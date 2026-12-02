@@ -8,8 +8,8 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -o /usr/local/bin/proxy ./cmd/proxy
 
-FROM alpine:3.20
-RUN adduser -D -u 65532 proxy
+FROM alpine:3.24
+RUN apk upgrade --no-cache && adduser -D -u 65532 proxy
 COPY --from=build /usr/local/bin/proxy /usr/local/bin/proxy
 USER 65532
 EXPOSE 8080
