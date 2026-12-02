@@ -149,7 +149,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: dre7djib/torii-kibana
+          images: dredjib/torii-kibana
           flavor: |
             latest=false
           # <kibana>: newest Torii built for that Kibana (stable releases only);
