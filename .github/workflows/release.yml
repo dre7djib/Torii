@@ -136,6 +136,7 @@ jobs:
           zip=dist/torii-kibana-${TAG#v}_kbn${KBN}.zip
           cp kibana-src/plugins/proxy_ask/build/*.zip "$zip"
           echo "ZIP=$zip" >> "$GITHUB_ENV"
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -155,7 +156,7 @@ jobs:
           # <kibana>: newest Torii built for that Kibana (stable releases only);
           # <version>-<kibana>: pinned.
           tags: |
-            type=semver,pattern={{version}}-${{ matrix.kibana }},value=${{ needs.versions.outputs.tag }}
+            type=raw,value=${{ env.VERSION }}-${{ matrix.kibana }}
             type=raw,value=${{ matrix.kibana }},enable=${{ !contains(needs.versions.outputs.tag, '-') }}
       - uses: docker/build-push-action@v6
         with:
