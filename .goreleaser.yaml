@@ -43,10 +43,9 @@ dockers_v2:
     images: [dredjib/torii]
     dockerfile: Dockerfile.goreleaser
     platforms: [linux/amd64, linux/arm64]
-    # Empty tags are dropped: no X.Y or latest for pre-releases (v1.2.3-rc1).
+    # Empty tags are dropped: no latest for pre-releases (v1.2.3-rc1).
     tags:
       - "{{ .Version }}"
-      - "{{ if not .Prerelease }}{{ .Major }}.{{ .Minor }}{{ end }}"
       - "{{ if not .Prerelease }}latest{{ end }}"
 
 release:
